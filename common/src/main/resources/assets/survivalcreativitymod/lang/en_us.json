@@ -65,6 +65,7 @@
 
 	"message.survivalcreativitymod.edit_enter": "Real creative imagination. Nearby chunks are copied first; builds farther out are still tracked. K saves a hologram of the diff, I exits and restores the world.",
 	"message.survivalcreativitymod.edit_enter_remote": "Local imagination. Nearby chunks are copied first; builds farther out are still tracked. World stays live; builds are client-only. Chat still works. You look AFK on the server. K saves a hologram, I exits and clears local edits.",
+	"message.survivalcreativitymod.edit_world_changed": "Imagination ended because the server moved you to another world. Unsaved builds were auto-saved as \"Disconnected\" (check H).",
 	"message.survivalcreativitymod.edit_existing": "Editing \"%s\" in real creative. K saves over it, I exits and restores the world.",
 	"message.survivalcreativitymod.edit_existing_remote": "Editing \"%s\" locally. K saves over it, I exits and clears local edits.",
 	"message.survivalcreativitymod.edit_exit": "Imagination ended — world restored to how it was.",

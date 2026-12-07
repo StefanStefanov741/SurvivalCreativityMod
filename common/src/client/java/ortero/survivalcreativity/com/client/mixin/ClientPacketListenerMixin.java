@@ -5,6 +5,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
@@ -14,27 +15,64 @@ import net.minecraft.network.protocol.game.ClientboundDamageEventPacket;
 import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
 import net.minecraft.network.protocol.game.ClientboundHurtAnimationPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
+import net.minecraft.network.protocol.game.ClientboundLoginPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerAbilitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
+import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
 import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSetHealthPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
+import net.minecraft.network.protocol.game.ClientboundStartConfigurationPacket;
 
 import ortero.survivalcreativity.com.client.imagination.ImaginationManager;
 import ortero.survivalcreativity.com.client.imagination.ImaginationPacketGate;
 
 @Mixin(ClientPacketListener.class)
 public abstract class ClientPacketListenerMixin {
+	// The server is about to swap the world/player (proxy server switch, respawn, dimension
+	// change). End a multiplayer imagination while the old world is still loaded.
+	@Inject(method = "handleLogin", at = @At("HEAD"))
+	private void survivalcreativity$worldChangeLogin(ClientboundLoginPacket packet, CallbackInfo ci) {
+		endImaginationBeforeWorldChange();
+	}
+
+	@Inject(method = "handleRespawn", at = @At("HEAD"))
+	private void survivalcreativity$worldChangeRespawn(ClientboundRespawnPacket packet, CallbackInfo ci) {
+		endImaginationBeforeWorldChange();
+	}
+
+	@Inject(method = "handleConfigurationStart", at = @At("HEAD"))
+	private void survivalcreativity$worldChangeReconfigure(ClientboundStartConfigurationPacket packet, CallbackInfo ci) {
+		endImaginationBeforeWorldChange();
+	}
+
+	private static void endImaginationBeforeWorldChange() {
+		if (onRenderThread()) {
+			ImaginationManager.INSTANCE.abortSessionForWorldChange(Minecraft.getInstance());
+		}
+	}
+
+	/**
+	 * Handlers are entered first on the netty thread, which only re-queues them for the
+	 * render thread. Decide (and cancel) only on the render thread, so packets are judged
+	 * in order against the current session state — a netty-thread decision races the
+	 * session and once confirmed a new world's teleport for an already-ended session,
+	 * which servers kick as "Invalid move player packet".
+	 */
+	private static boolean onRenderThread() {
+		return Minecraft.getInstance().isSameThread();
+	}
+
 	@Inject(method = "handleSetTime", at = @At("HEAD"), cancellable = true)
 	private void survivalcreativity$ignoreServerTime(net.minecraft.network.protocol.game.ClientboundSetTimePacket packet, CallbackInfo ci) {
-		if (ImaginationManager.INSTANCE.isRemoteEditing()) {
+		if (onRenderThread() && ImaginationManager.INSTANCE.isRemoteEditing()) {
 			ci.cancel();
 		}
 	}
 
 	@Inject(method = "handleMovePlayer", at = @At("HEAD"), cancellable = true)
 	private void survivalcreativity$movePlayer(ClientboundPlayerPositionPacket packet, CallbackInfo ci) {
-		if (!ImaginationManager.INSTANCE.isRemoteEditing()) {
+		if (!onRenderThread() || !ImaginationManager.INSTANCE.isRemoteEditing()) {
 			return;
 		}
 		ImaginationManager.INSTANCE.acknowledgeServerTeleport(packet);
@@ -97,7 +135,7 @@ public abstract class ClientPacketListenerMixin {
 	}
 
 	private static void cancelIfNeeded(Packet<?> packet, CallbackInfo ci) {
-		if (ImaginationPacketGate.shouldBlockInbound(packet)) {
+		if (onRenderThread() && ImaginationPacketGate.shouldBlockInbound(packet)) {
 			ci.cancel();
 		}
 	}

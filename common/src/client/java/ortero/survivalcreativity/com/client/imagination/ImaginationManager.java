@@ -27,6 +27,9 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
+import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
 import ortero.survivalcreativity.com.client.gui.ExitImaginationScreen;
@@ -412,6 +415,7 @@ public final class ImaginationManager {
 		}
 
 		client.gui.setScreen(null);
+		boolean wasRemote = remoteSession;
 
 		if (remoteSession && sessionSnapshot != null && client.level instanceof ClientLevel clientLevel) {
 			suppressingRemoteDirty = true;
@@ -447,6 +451,9 @@ public final class ImaginationManager {
 		ImaginationRecovery.clear(client);
 		ImaginationRecovery.clearPendingWorldRevert(client);
 		clearSessionState();
+		if (wasRemote) {
+			resyncServerAfterRemoteSession(client);
+		}
 
 		if (client.player != null) {
 			if (saved) {
@@ -717,33 +724,74 @@ public final class ImaginationManager {
 			return;
 		}
 		if (remoteSession) {
-			autoSaveDisconnected(client);
-			ImaginationWorldControls.INSTANCE.endSession(client);
-			if (sessionSnapshot != null && client.level instanceof ClientLevel clientLevel) {
-				suppressingRemoteDirty = true;
-				try {
-					sessionSnapshot.restoreRemoteClient(clientLevel, remoteDirtyPositions());
-				} finally {
-					suppressingRemoteDirty = false;
-					remoteOverlay.clear();
-					sessionDirty.clear();
-				}
-			}
-			if (client.player != null && bodyPosition != null) {
-				client.player.snapTo(bodyPosition.x, bodyPosition.y, bodyPosition.z, bodyYRot, bodyXRot);
-				client.player.setDeltaMovement(Vec3.ZERO);
-			}
-			restoreInventory(client.player);
-			if (client.gameMode != null && previousGameType != null) {
-				client.gameMode.setLocalMode(previousGameType);
-			}
-			clearSessionState();
-			preview = null;
-			ghostEntities = List.of();
-			suppressedPreview.clear();
+			endInterruptedRemoteSession(client);
 			return;
 		}
 		prepareForWorldSave(client);
+	}
+
+	/**
+	 * The server is about to replace the world or player (server switch through a proxy,
+	 * respawn, dimension change). The session belongs to the old world, so it must end
+	 * now — auto-saved like a disconnect — while that world is still loaded. Continuing
+	 * would diff, save and restore against the wrong world and keep heartbeating an
+	 * outdated body position.
+	 */
+	public void abortSessionForWorldChange(Minecraft client) {
+		if (!isRemoteEditing()) {
+			return;
+		}
+		SurvivalCreativityMod.LOGGER.info("World changed during imagination — ending session and auto-saving");
+		endInterruptedRemoteSession(client);
+		if (client.player != null) {
+			client.player.sendSystemMessage(
+				Component.translatable("message.survivalcreativitymod.edit_world_changed"));
+		}
+	}
+
+	private void endInterruptedRemoteSession(Minecraft client) {
+		autoSaveDisconnected(client);
+		ImaginationWorldControls.INSTANCE.endSession(client);
+		if (sessionSnapshot != null && client.level instanceof ClientLevel clientLevel) {
+			suppressingRemoteDirty = true;
+			try {
+				sessionSnapshot.restoreRemoteClient(clientLevel, remoteDirtyPositions());
+			} finally {
+				suppressingRemoteDirty = false;
+				remoteOverlay.clear();
+				sessionDirty.clear();
+			}
+		}
+		if (client.player != null && bodyPosition != null) {
+			client.player.snapTo(bodyPosition.x, bodyPosition.y, bodyPosition.z, bodyYRot, bodyXRot);
+			client.player.setDeltaMovement(Vec3.ZERO);
+		}
+		restoreInventory(client.player);
+		setCreativeMode(client, false);
+		clearSessionState();
+		preview = null;
+		ghostEntities = List.of();
+		suppressedPreview.clear();
+	}
+
+	/**
+	 * Outbound gameplay packets were withheld during the session, but the client still
+	 * recorded them as sent. Tell the server the real hotbar slot, input and sprint state
+	 * so it does not keep acting on stale values (or on ones it never saw).
+	 */
+	private static void resyncServerAfterRemoteSession(Minecraft client) {
+		LocalPlayer player = client.player;
+		if (player == null || client.getConnection() == null) {
+			return;
+		}
+		var connection = client.getConnection();
+		connection.send(new ServerboundSetCarriedItemPacket(player.getInventory().getSelectedSlot()));
+		connection.send(new ServerboundPlayerInputPacket(player.input.keyPresses));
+		connection.send(new ServerboundPlayerCommandPacket(
+			player,
+			player.isSprinting()
+				? ServerboundPlayerCommandPacket.Action.START_SPRINTING
+				: ServerboundPlayerCommandPacket.Action.STOP_SPRINTING));
 	}
 
 	public void onDisconnect() {
