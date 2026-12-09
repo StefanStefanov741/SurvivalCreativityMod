@@ -36,8 +36,8 @@ public class ExitImaginationScreen extends Screen {
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-		super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
+		ScreenClip.run(graphics, width, height, () -> super.extractRenderState(graphics));
 		graphics.centeredText(font, title, width / 2, height / 2 - 40, 0xFFFFFFFF);
 		graphics.centeredText(
 			font,

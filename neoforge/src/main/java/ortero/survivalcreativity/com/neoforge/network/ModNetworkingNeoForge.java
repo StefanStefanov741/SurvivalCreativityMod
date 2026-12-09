@@ -19,7 +19,8 @@ public final class ModNetworkingNeoForge {
 	}
 
 	private static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
-		var registrar = event.registrar("1");
+		// Optional: the mod must still join vanilla/Paper servers that do not have this channel.
+		var registrar = event.registrar("1").optional();
 		registrar.playToServer(
 			ShareImaginationC2SPayload.TYPE,
 			ShareImaginationC2SPayload.CODEC,
@@ -53,7 +54,9 @@ public final class ModNetworkingNeoForge {
 			if (player.getUUID().equals(sender.getUUID())) {
 				continue;
 			}
-			PacketDistributor.sendToPlayer(player, outbound);
+			if (player.connection.hasChannel(ShareImaginationS2CPayload.TYPE)) {
+				PacketDistributor.sendToPlayer(player, outbound);
+			}
 		}
 		SurvivalCreativityMod.LOGGER.info(
 			"{} shared large imagination \"{}\" ({} bytes nbt)",

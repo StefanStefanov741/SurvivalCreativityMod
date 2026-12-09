@@ -47,11 +47,11 @@ public final class HologramSettings {
 
 	/** 0–255 alpha used when drawing hologram blocks/fluids/outlines. */
 	public static int opacityByte() {
-		return Mth.clamp((int) Math.round(opacityPercent() * 255.0 / 100.0), 0, 255);
+		return Math.clamp((int) Math.round(opacityPercent() * 255.0 / 100.0), 0, 255);
 	}
 
 	public static void setOpacityPercent(int percent) {
-		opacityPercent = Mth.clamp(percent, MIN_OPACITY_PERCENT, MAX_OPACITY_PERCENT);
+		opacityPercent = Math.clamp(percent, MIN_OPACITY_PERCENT, MAX_OPACITY_PERCENT);
 		save();
 	}
 
@@ -223,7 +223,7 @@ public final class HologramSettings {
 		try {
 			String raw = Files.readString(file).trim();
 			if (!raw.isEmpty()) {
-				opacityPercent = Mth.clamp(Integer.parseInt(raw), MIN_OPACITY_PERCENT, MAX_OPACITY_PERCENT);
+				opacityPercent = Math.clamp(Integer.parseInt(raw), MIN_OPACITY_PERCENT, MAX_OPACITY_PERCENT);
 			}
 		} catch (Exception e) {
 			SurvivalCreativityMod.LOGGER.warn("Failed to read hologram settings; using defaults", e);

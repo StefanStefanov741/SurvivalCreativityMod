@@ -57,6 +57,15 @@ public class ImaginationControlsScreen extends Screen {
 			.bounds(width / 2 - 50, height - 28, 100, 20).build());
 	}
 
+	/**
+	 * Space between sections. Shrinks on short screens so the last section stays above Done:
+	 * 4 section titles (14 each) + 5 button rows (24 each) between y=36 and the Done button.
+	 */
+	private int sectionGap() {
+		int fixed = 4 * 14 + 5 * (BUTTON_H + GAP);
+		return Math.clamp((height - 32 - 36 - fixed) / 3, 2, SECTION_GAP);
+	}
+
 	@Override
 	public void onClose() {
 		minecraft.gui.setScreen(parent);
@@ -74,12 +83,12 @@ public class ImaginationControlsScreen extends Screen {
 				.bounds(x, by, BUTTON_W, BUTTON_H).build());
 		}
 		int rows = (specs.length + 2) / 3;
-		return rowY + rows * (BUTTON_H + GAP) + SECTION_GAP;
+		return rowY + rows * (BUTTON_H + GAP) + sectionGap();
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-		super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
+		ScreenClip.run(graphics, width, height, () -> super.extractRenderState(graphics));
 		graphics.centeredText(font, title, width / 2, 12, 0xFFFFFFFF);
 		graphics.centeredText(
 			font,
@@ -101,7 +110,7 @@ public class ImaginationControlsScreen extends Screen {
 	private int drawSectionTitle(GuiGraphicsExtractor graphics, int left, int y, String key, int buttonCount) {
 		graphics.text(font, Component.translatable(key), left, y, 0xFFE0E0E0);
 		int rows = (buttonCount + 2) / 3;
-		return y + 14 + rows * (BUTTON_H + GAP) + SECTION_GAP;
+		return y + 14 + rows * (BUTTON_H + GAP) + sectionGap();
 	}
 
 	@Override

@@ -91,11 +91,16 @@ public class ImaginationBlocksScreen extends Screen {
 		if (rows.size() > visible) {
 			addRenderableWidget(Button.builder(Component.literal("▲"), b -> {
 				scroll = Math.max(0, scroll - 1);
-			}).bounds(width / 2 + 180, 48, 20, 20).build());
+			}).bounds(scrollArrowX(), 48, 20, 20).build());
 			addRenderableWidget(Button.builder(Component.literal("▼"), b -> {
 				scroll = Math.min(Math.max(0, rows.size() - visible), scroll + 1);
-			}).bounds(width / 2 + 180, 72, 20, 20).build());
+			}).bounds(scrollArrowX(), 72, 20, 20).build());
 		}
+	}
+
+	/** Right of the list on wide screens, pulled in so it stays clickable on narrow ones. */
+	private int scrollArrowX() {
+		return Math.min(width / 2 + 180, width - 24);
 	}
 
 	private void copyToClipboard() {
@@ -126,8 +131,8 @@ public class ImaginationBlocksScreen extends Screen {
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-		super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
+		ScreenClip.run(graphics, width, height, () -> super.extractRenderState(graphics));
 		graphics.centeredText(font, title, width / 2, 12, 0xFFFFFFFF);
 		graphics.centeredText(
 			font,

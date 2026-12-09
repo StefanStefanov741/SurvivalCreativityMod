@@ -7,7 +7,7 @@ public class NeoForgePlatformHelper implements PlatformHelper {
 	@Override
 	public boolean canSendC2S(CustomPacketPayload.Type<?> type) {
 		Minecraft client = Minecraft.getInstance();
-		return client.getConnection() != null;
+		return client.getConnection() != null && client.getConnection().hasChannel(type);
 	}
 
 	@Override

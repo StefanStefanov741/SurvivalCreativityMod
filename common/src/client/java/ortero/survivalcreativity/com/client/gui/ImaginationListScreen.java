@@ -30,15 +30,36 @@ import ortero.survivalcreativity.com.client.imagination.ImaginationStorage;
 
 public class ImaginationListScreen extends Screen {
 	private static final int LIST_START_Y = 44;
-	private static final int CONTROLS_HEIGHT = 148;
 	private static final int LEFT = 8;
 	private static final int SLICE_FIELD_WIDTH = 48;
 	private static final int ARROW_SIZE = 18;
 	private static final int TOGGLE_WIDTH = 148;
+	private static final int RESET_WIDTH = 80;
+	private static final int SLIDER_WIDTH = 180;
+	private static final int CONTROL_ROW = 24;
+	private static final int SLICE_COLUMN = 40 + ARROW_SIZE + SLICE_FIELD_WIDTH + ARROW_SIZE + 8;
+	/** Space below the control rows: gap, three slice rows, gap, Done button area. */
+	private static final int BELOW_CONTROL_ROWS = 2 + 3 * 20 + 6 + 28;
+
+	// List row: [scroll arrows] [name] [Blocks] [Edit] [Share] [Delete]
+	private static final int ROW_GAP = 4;
+	private static final int SCROLL_COLUMN = 20 + ROW_GAP;
+	private static final int BLOCKS_WIDTH = 50;
+	private static final int EDIT_WIDTH = 45;
+	private static final int SHARE_WIDTH = 50;
+	private static final int DELETE_WIDTH = 55;
+	private static final int ROW_BUTTONS_WIDTH =
+		BLOCKS_WIDTH + EDIT_WIDTH + SHARE_WIDTH + DELETE_WIDTH + 4 * ROW_GAP;
+	private static final int NAME_MAX_WIDTH = 115;
+	private static final int NAME_MIN_WIDTH = 60;
 
 	private final List<Imagination> imaginations;
 	private final String worldLabel;
 	private int scroll;
+	/** Top of the bottom control block; depends on how many rows the controls wrap into. */
+	private int controlsTop;
+	/** Top of the slice min/max rows. */
+	private int sliceTop;
 
 	private final List<EditBox> sliceFields = new ArrayList<>();
 
@@ -53,9 +74,25 @@ public class ImaginationListScreen extends Screen {
 		clearWidgets();
 		sliceFields.clear();
 
-		int controlsTop = height - CONTROLS_HEIGHT;
+		// Lay the bottom controls out first: on narrow screens they wrap onto more rows,
+		// which leaves less room for the list.
+		int[][] controlSlots = flowControlSlots();
+		int controlRows = 1 + (controlSlots[controlSlots.length - 1][1] / CONTROL_ROW);
+		controlsTop = height - (controlRows * CONTROL_ROW + BELOW_CONTROL_ROWS);
+		sliceTop = controlsTop + controlRows * CONTROL_ROW + 2;
+
 		int visible = Math.max(1, (controlsTop - LIST_START_Y - 8) / 24);
 		int end = Math.min(imaginations.size(), scroll + visible);
+
+		// Shrink the name button so the whole row fits on screen, then centre the row.
+		int nameWidth = Math.clamp(width - 2 * LEFT - SCROLL_COLUMN - ROW_BUTTONS_WIDTH, NAME_MIN_WIDTH, NAME_MAX_WIDTH);
+		int rowWidth = SCROLL_COLUMN + nameWidth + ROW_BUTTONS_WIDTH;
+		int rowLeft = Math.max(0, (width - rowWidth) / 2);
+		int nameX = rowLeft + SCROLL_COLUMN;
+		int blocksX = nameX + nameWidth + ROW_GAP;
+		int editX = blocksX + BLOCKS_WIDTH + ROW_GAP;
+		int shareX = editX + EDIT_WIDTH + ROW_GAP;
+		int deleteX = shareX + SHARE_WIDTH + ROW_GAP;
 
 		for (int i = scroll; i < end; i++) {
 			Imagination imagination = imaginations.get(i);
@@ -65,19 +102,19 @@ public class ImaginationListScreen extends Screen {
 
 			addRenderableWidget(Button.builder(Component.literal(label), b -> {
 				ImaginationManager.INSTANCE.startPreview(minecraft, imagination);
-			}).bounds(width / 2 - 210, y, 115, 20).build());
+			}).bounds(nameX, y, nameWidth, 20).build());
 
 			addRenderableWidget(Button.builder(Component.translatable("screen.survivalcreativitymod.blocks_btn"), b -> {
 				minecraft.gui.setScreen(new ImaginationBlocksScreen(this, imagination));
-			}).bounds(width / 2 - 90, y, 50, 20).build());
+			}).bounds(blocksX, y, BLOCKS_WIDTH, 20).build());
 
 			addRenderableWidget(Button.builder(Component.translatable("screen.survivalcreativitymod.edit"), b -> {
 				ImaginationManager.INSTANCE.enterEdit(minecraft, imagination);
-			}).bounds(width / 2 - 35, y, 45, 20).build());
+			}).bounds(editX, y, EDIT_WIDTH, 20).build());
 
 			addRenderableWidget(Button.builder(Component.translatable("screen.survivalcreativitymod.share"), b -> {
 				ImaginationShare.share(minecraft, imagination);
-			}).bounds(width / 2 + 15, y, 50, 20).build());
+			}).bounds(shareX, y, SHARE_WIDTH, 20).build());
 
 			addRenderableWidget(Button.builder(Component.translatable("screen.survivalcreativitymod.delete"), b -> {
 				try {
@@ -88,32 +125,61 @@ public class ImaginationListScreen extends Screen {
 				} catch (IOException e) {
 					SurvivalCreativityMod.LOGGER.error("Failed to delete imagination", e);
 				}
-			}).bounds(width / 2 + 70, y, 55, 20).build());
+			}).bounds(deleteX, y, DELETE_WIDTH, 20).build());
 		}
 
 		if (imaginations.size() > visible) {
 			addRenderableWidget(Button.builder(Component.literal("▲"), b -> {
 				scroll = Math.max(0, scroll - 1);
 				rebuildWidgets();
-			}).bounds(width / 2 - 240, LIST_START_Y, 20, 20).build());
+			}).bounds(rowLeft, LIST_START_Y, 20, 20).build());
 
 			addRenderableWidget(Button.builder(Component.literal("▼"), b -> {
 				scroll = Math.min(Math.max(0, imaginations.size() - visible), scroll + 1);
 				rebuildWidgets();
-			}).bounds(width / 2 - 240, LIST_START_Y + 24, 20, 20).build());
+			}).bounds(rowLeft, LIST_START_Y + 24, 20, 20).build());
 		}
 
-		addLeftControls(controlsTop);
-		addOpacitySlider();
+		addControls(controlSlots);
+		addSliceFields();
 		addRenderableWidget(Button.builder(Component.translatable("gui.done"), button -> onClose())
 			.bounds(width / 2 - 50, height - 28, 100, 20).build());
 	}
 
-	private void addLeftControls(int controlsTop) {
+	private int toggleWidth() {
+		return Math.min(TOGGLE_WIDTH, (width - 2 * LEFT - 4) / 2);
+	}
+
+	private int sliderWidth() {
+		return Math.min(SLIDER_WIDTH, width - 2 * LEFT);
+	}
+
+	/**
+	 * Places the two hide toggles, the slice reset button and the opacity slider left to right,
+	 * wrapping to a new row when the next one would run past the right edge.
+	 * Returns {x, yOffsetFromControlsTop} for each, in that order.
+	 */
+	private int[][] flowControlSlots() {
+		int[] widths = {toggleWidth(), toggleWidth(), RESET_WIDTH, sliderWidth()};
+		int[][] slots = new int[widths.length][];
+		int x = LEFT;
+		int y = 0;
+		for (int i = 0; i < widths.length; i++) {
+			if (x > LEFT && x + widths[i] > width - LEFT) {
+				x = LEFT;
+				y += CONTROL_ROW;
+			}
+			slots[i] = new int[] {x, y};
+			x += widths[i] + 4;
+		}
+		return slots;
+	}
+
+	private void addControls(int[][] slots) {
 		addRenderableWidget(new IconToggleButton(
-			LEFT,
-			controlsTop,
-			TOGGLE_WIDTH,
+			slots[0][0],
+			controlsTop + slots[0][1],
+			toggleWidth(),
 			20,
 			new ItemStack(Items.CONCRETE.pick(DyeColor.CYAN)),
 			Component.translatable("screen.survivalcreativitymod.toggle_place_blocks"),
@@ -123,9 +189,9 @@ public class ImaginationListScreen extends Screen {
 		));
 
 		addRenderableWidget(new IconToggleButton(
-			LEFT + TOGGLE_WIDTH + 4,
-			controlsTop,
-			TOGGLE_WIDTH,
+			slots[1][0],
+			controlsTop + slots[1][1],
+			toggleWidth(),
 			20,
 			new ItemStack(Items.IRON_PICKAXE),
 			Component.translatable("screen.survivalcreativitymod.toggle_break_blocks"),
@@ -137,20 +203,23 @@ public class ImaginationListScreen extends Screen {
 		addRenderableWidget(Button.builder(
 			Component.translatable("screen.survivalcreativitymod.slice_clear"),
 			b -> resetSliceToCurrentHologram()
-		).bounds(LEFT + (TOGGLE_WIDTH + 4) * 2, controlsTop, 80, 20)
+		).bounds(slots[2][0], controlsTop + slots[2][1], RESET_WIDTH, 20)
 			.tooltip(Tooltip.create(Component.translatable("screen.survivalcreativitymod.slice_clear_tooltip")))
 			.build());
 
-		int row0 = controlsTop + 26;
-		int colW = 40 + ARROW_SIZE + SLICE_FIELD_WIDTH + ARROW_SIZE + 8;
+		addOpacitySlider(slots[3][0], controlsTop + slots[3][1]);
+	}
+
+	private void addSliceFields() {
+		int row0 = sliceTop;
 		addSliceField('x', HologramSettings::sliceMinX, HologramSettings::setSliceMinX, LEFT, row0);
-		addSliceField('x', HologramSettings::sliceMaxX, HologramSettings::setSliceMaxX, LEFT + colW, row0);
+		addSliceField('x', HologramSettings::sliceMaxX, HologramSettings::setSliceMaxX, LEFT + SLICE_COLUMN, row0);
 
 		addSliceField('y', HologramSettings::sliceMinY, HologramSettings::setSliceMinY, LEFT, row0 + 20);
-		addSliceField('y', HologramSettings::sliceMaxY, HologramSettings::setSliceMaxY, LEFT + colW, row0 + 20);
+		addSliceField('y', HologramSettings::sliceMaxY, HologramSettings::setSliceMaxY, LEFT + SLICE_COLUMN, row0 + 20);
 
 		addSliceField('z', HologramSettings::sliceMinZ, HologramSettings::setSliceMinZ, LEFT, row0 + 40);
-		addSliceField('z', HologramSettings::sliceMaxZ, HologramSettings::setSliceMaxZ, LEFT + colW, row0 + 40);
+		addSliceField('z', HologramSettings::sliceMaxZ, HologramSettings::setSliceMaxZ, LEFT + SLICE_COLUMN, row0 + 40);
 	}
 
 	private void resetSliceToCurrentHologram() {
@@ -220,15 +289,13 @@ public class ImaginationListScreen extends Screen {
 		}).bounds(x + 40 + ARROW_SIZE + SLICE_FIELD_WIDTH, y, ARROW_SIZE, 18).build());
 	}
 
-	private void addOpacitySlider() {
+	private void addOpacitySlider(int x, int y) {
 		double sliderValue = (HologramSettings.opacityPercent() - HologramSettings.MIN_OPACITY_PERCENT)
 			/ (double) (HologramSettings.MAX_OPACITY_PERCENT - HologramSettings.MIN_OPACITY_PERCENT);
-		int sliderWidth = 180;
-		int rightPadding = 24;
 		addRenderableWidget(new AbstractSliderButton(
-			width - sliderWidth - rightPadding,
-			height - CONTROLS_HEIGHT,
-			sliderWidth,
+			x,
+			y,
+			sliderWidth(),
 			20,
 			opacityMessage(),
 			sliderValue
@@ -242,7 +309,7 @@ public class ImaginationListScreen extends Screen {
 			protected void applyValue() {
 				int percent = HologramSettings.MIN_OPACITY_PERCENT
 					+ (int) Math.round(value * (HologramSettings.MAX_OPACITY_PERCENT - HologramSettings.MIN_OPACITY_PERCENT));
-				HologramSettings.setOpacityPercent(Mth.clamp(
+				HologramSettings.setOpacityPercent(Math.clamp(
 					percent,
 					HologramSettings.MIN_OPACITY_PERCENT,
 					HologramSettings.MAX_OPACITY_PERCENT
@@ -259,23 +326,21 @@ public class ImaginationListScreen extends Screen {
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-		super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
+		ScreenClip.run(graphics, width, height, () -> super.extractRenderState(graphics));
 		graphics.centeredText(font, title, width / 2, 8, 0xFFFFFFFF);
 		graphics.centeredText(font, Component.translatable("screen.survivalcreativitymod.list_world", worldLabel),
 			width / 2, 20, 0xFFA0A0A0);
 		graphics.centeredText(font, Component.translatable("screen.survivalcreativitymod.list_hint"),
 			width / 2, 32, 0xFF808080);
 
-		int controlsTop = height - CONTROLS_HEIGHT;
-		int row0 = controlsTop + 26;
-		int colW = 40 + ARROW_SIZE + SLICE_FIELD_WIDTH + ARROW_SIZE + 8;
+		int row0 = sliceTop;
 		drawSliceLabel(graphics, "min X", LEFT, row0);
-		drawSliceLabel(graphics, "max X", LEFT + colW, row0);
+		drawSliceLabel(graphics, "max X", LEFT + SLICE_COLUMN, row0);
 		drawSliceLabel(graphics, "min Y", LEFT, row0 + 20);
-		drawSliceLabel(graphics, "max Y", LEFT + colW, row0 + 20);
+		drawSliceLabel(graphics, "max Y", LEFT + SLICE_COLUMN, row0 + 20);
 		drawSliceLabel(graphics, "min Z", LEFT, row0 + 40);
-		drawSliceLabel(graphics, "max Z", LEFT + colW, row0 + 40);
+		drawSliceLabel(graphics, "max Z", LEFT + SLICE_COLUMN, row0 + 40);
 
 		if (imaginations.isEmpty()) {
 			graphics.centeredText(font, Component.translatable("screen.survivalcreativitymod.empty_list"),

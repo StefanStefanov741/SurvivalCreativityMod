@@ -19,7 +19,7 @@ public final class ImaginationFluids {
 			return state;
 		}
 		if (state.getBlock() instanceof LiquidBlock && fluid.getType() instanceof FlowingFluid flowing) {
-			return flowing.getSource(false).createLegacyBlock();
+			return flowing.getSource().createLegacyBlock();
 		}
 		return state;
 	}
@@ -29,7 +29,7 @@ public final class ImaginationFluids {
 			return fluid;
 		}
 		if (fluid.getType() instanceof FlowingFluid flowing) {
-			return flowing.getSource(false);
+			return flowing.getSource();
 		}
 		return fluid;
 	}

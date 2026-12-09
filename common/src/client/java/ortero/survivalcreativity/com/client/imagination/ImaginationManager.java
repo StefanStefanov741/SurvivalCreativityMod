@@ -30,6 +30,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
 import ortero.survivalcreativity.com.client.gui.ExitImaginationScreen;
@@ -142,21 +143,9 @@ public final class ImaginationManager {
 				bodyYRot,
 				bodyXRot
 			));
-
-		sendingIdleHeartbeat = true;
-		try {
-			client.getConnection().send(new net.minecraft.network.protocol.game.ServerboundMovePlayerPacket.PosRot(
-				bodyPosition.x,
-				bodyPosition.y,
-				bodyPosition.z,
-				bodyYRot,
-				bodyXRot,
-				true,
-				false
-			));
-		} finally {
-			sendingIdleHeartbeat = false;
-		}
+		// No extra position packet here: since 26.x the server accepts only one position per
+		// client tick (reset by ServerboundClientTickEndPacket) and kicks with "Invalid move
+		// player packet" otherwise. The ACK alone settles the teleport, as in vanilla.
 	}
 
 	public boolean isSendingIdleHeartbeat() {
@@ -1040,30 +1029,39 @@ public final class ImaginationManager {
 		}
 		if (remoteSession) {
 			applyLocalCreativeAbilities(client.player, true);
-			keepServerBodyIdle(client);
 		}
 	}
 
-	/** Stay AFK on the server at the enter position while moving freely locally. */
-	private void keepServerBodyIdle(Minecraft client) {
+	/**
+	 * Stay AFK on the server at the enter position while moving freely locally: called in
+	 * place of each movement packet the game sends during a multiplayer imagination, with a
+	 * packet of the same kind describing the AFK body instead. That keeps exactly the game's
+	 * own timing and count — since 26.x the server accepts one position per client tick
+	 * (reset by the tick-end packet) and kicks with "Invalid move player packet" otherwise,
+	 * e.g. for an extra heartbeat followed by the game's own update after Save / Discard.
+	 */
+	public void sendBodyInPlaceOfMove(Minecraft client, ServerboundMovePlayerPacket original) {
 		if (bodyPosition == null || client.getConnection() == null) {
 			return;
 		}
+		ServerboundMovePlayerPacket replacement;
+		if (original.hasPosition() && original.hasRotation()) {
+			replacement = new ServerboundMovePlayerPacket.PosRot(bodyPosition, bodyYRot, bodyXRot, true, false);
+		} else if (original.hasPosition()) {
+			replacement = new ServerboundMovePlayerPacket.Pos(bodyPosition, true, false);
+		} else if (original.hasRotation()) {
+			replacement = new ServerboundMovePlayerPacket.Rot(bodyYRot, bodyXRot, true, false);
+		} else {
+			replacement = new ServerboundMovePlayerPacket.StatusOnly(true, false);
+		}
 		sendingIdleHeartbeat = true;
 		try {
-			client.getConnection().send(new net.minecraft.network.protocol.game.ServerboundMovePlayerPacket.PosRot(
-				bodyPosition.x,
-				bodyPosition.y,
-				bodyPosition.z,
-				bodyYRot,
-				bodyXRot,
-				true,
-				false
-			));
+			client.getConnection().send(replacement);
 		} finally {
 			sendingIdleHeartbeat = false;
 		}
 	}
+
 
 	private void setCreativeMode(Minecraft client, boolean creative) {
 		GameType target = creative ? GameType.CREATIVE : (previousGameType != null ? previousGameType : GameType.SURVIVAL);

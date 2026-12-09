@@ -368,7 +368,7 @@ public final class GhostBlockRenderer {
 
 	private static boolean shouldDrawFluidFace(HologramBlockGetter blocks, BlockPos pos, Direction dir, FluidState self) {
 		FluidState neighbor = blocks.getFluidState(pos.relative(dir));
-		return neighbor.isEmpty() || !neighbor.getType().isSame(self.getType());
+		return neighbor.isEmpty() || neighbor.getType() != self.getType();
 	}
 
 	private static void quad(
