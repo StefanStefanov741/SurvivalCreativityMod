@@ -41,6 +41,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
 import ortero.survivalcreativity.com.client.PlatformHelper;
 import ortero.survivalcreativity.com.client.gui.SaveImaginationScreen;
+import ortero.survivalcreativity.com.client.sandbox.Sandbox;
 import ortero.survivalcreativity.com.network.ShareImaginationC2SPayload;
 import ortero.survivalcreativity.com.network.ShareImaginationS2CPayload;
 
@@ -301,14 +302,19 @@ public final class ImaginationShare {
 		} catch (IllegalArgumentException e) {
 			return true;
 		}
+		// Shared builds belong to the real world, also when clicked from inside a private one.
+		Sandbox.INSTANCE.runInReal(() -> openImportScreen(client, shareId));
+		return true;
+	}
 
+	private static void openImportScreen(Minecraft client, UUID shareId) {
 		PendingShare pending = PENDING.get(shareId);
 		if (pending == null) {
 			if (client.player != null) {
 				client.player.sendOverlayMessage(
 					Component.translatable("message.survivalcreativitymod.share_expired"));
 			}
-			return true;
+			return;
 		}
 
 		String tooFar = proximityError(client, pending);
@@ -323,15 +329,14 @@ public final class ImaginationShare {
 						pending.center().getZ()
 					));
 			}
-			return true;
+			return;
 		}
 
 		client.gui.setScreen(new SaveImaginationScreen(
 			pending.imaginationName(),
-			name -> importPending(client, shareId, name),
+			name -> Sandbox.INSTANCE.runInReal(() -> importPending(client, shareId, name)),
 			Component.translatable("screen.survivalcreativitymod.import_title")
 		));
-		return true;
 	}
 
 	private static @Nullable String proximityError(Minecraft client, PendingShare pending) {

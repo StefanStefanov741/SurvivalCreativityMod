@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.KeyMapping;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
+import ortero.survivalcreativity.com.client.ModKeys;
 
 public final class ModKeybindsNeoForge {
 	public static final KeyMapping.Category CATEGORY = KeyMapping.Category.register(SurvivalCreativityMod.id("controls"));
@@ -12,6 +13,7 @@ public final class ModKeybindsNeoForge {
 	public static KeyMapping SAVE;
 	public static KeyMapping OPEN_MENU;
 	public static KeyMapping HIDE_PREVIEW;
+	public static KeyMapping SUMMON_BEDROCK;
 
 	private ModKeybindsNeoForge() {
 	}
@@ -41,10 +43,18 @@ public final class ModKeybindsNeoForge {
 			InputConstants.KEY_U,
 			CATEGORY
 		);
+		SUMMON_BEDROCK = new KeyMapping(
+			"key.survivalcreativitymod.summon_bedrock",
+			InputConstants.Type.KEYBOARD,
+			InputConstants.KEY_B,
+			CATEGORY
+		);
 		event.register(TOGGLE_EDIT);
 		event.register(SAVE);
 		event.register(OPEN_MENU);
 		event.register(HIDE_PREVIEW);
+		event.register(SUMMON_BEDROCK);
+		ModKeys.bind(TOGGLE_EDIT, SAVE, OPEN_MENU, HIDE_PREVIEW, SUMMON_BEDROCK);
 		event.registerCategory(CATEGORY);
 	}
 }

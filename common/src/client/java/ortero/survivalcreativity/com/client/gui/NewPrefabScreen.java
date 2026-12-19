@@ -1,0 +1,81 @@
+package ortero.survivalcreativity.com.client.gui;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+import ortero.survivalcreativity.com.client.prefab.PrefabSession;
+import ortero.survivalcreativity.com.client.prefab.PrefabStorage;
+
+/** How to start a new prefab: from scratch, from another prefab, or (soon) from a hologram. */
+public class NewPrefabScreen extends Screen {
+	private static final int BUTTON_WIDTH = 220;
+
+	private final Screen parent;
+	private final boolean hasPrefabs;
+
+	public NewPrefabScreen(Screen parent) {
+		super(Component.translatable("screen.survivalcreativitymod.prefab_new_title"));
+		this.parent = parent;
+		this.hasPrefabs = !PrefabStorage.loadAll(Minecraft.getInstance()).isEmpty();
+	}
+
+	@Override
+	protected void init() {
+		int x = width / 2 - BUTTON_WIDTH / 2;
+		int y = height / 2 - 40;
+
+		addRenderableWidget(Button.builder(
+				Component.translatable("screen.survivalcreativitymod.prefab_from_scratch"),
+				b -> PrefabSession.INSTANCE.startNew(minecraft))
+			.bounds(x, y, BUTTON_WIDTH, 20)
+			.tooltip(Tooltip.create(Component.translatable("screen.survivalcreativitymod.prefab_from_scratch_tooltip")))
+			.build());
+
+		Button fromPrefab = Button.builder(
+				Component.translatable("screen.survivalcreativitymod.prefab_from_prefab"),
+				b -> minecraft.gui.setScreen(PrefabListScreen.pick(this,
+					prefab -> PrefabSession.INSTANCE.startCopy(minecraft, prefab))))
+			.bounds(x, y + 24, BUTTON_WIDTH, 20)
+			.tooltip(Tooltip.create(Component.translatable(hasPrefabs
+				? "screen.survivalcreativitymod.prefab_from_prefab_tooltip"
+				: "screen.survivalcreativitymod.prefab_from_prefab_none")))
+			.build();
+		fromPrefab.active = hasPrefabs;
+		addRenderableWidget(fromPrefab);
+
+		Button fromHologram = Button.builder(
+				Component.translatable("screen.survivalcreativitymod.prefab_from_hologram"),
+				b -> { })
+			.bounds(x, y + 48, BUTTON_WIDTH, 20)
+			.tooltip(Tooltip.create(Component.translatable("screen.survivalcreativitymod.prefab_coming_soon")))
+			.build();
+		fromHologram.active = false;
+		addRenderableWidget(fromHologram);
+
+		addRenderableWidget(Button.builder(Component.translatable("gui.cancel"), b -> onClose())
+			.bounds(width / 2 - 50, y + 84, 100, 20)
+			.build());
+	}
+
+	@Override
+	public void onClose() {
+		minecraft.gui.setScreen(parent);
+	}
+
+	@Override
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
+		ScreenClip.run(graphics, width, height, () -> super.extractRenderState(graphics));
+		graphics.centeredText(font, title, width / 2, height / 2 - 72, 0xFFFFFFFF);
+		graphics.centeredText(font, Component.translatable("screen.survivalcreativitymod.prefab_new_hint"),
+			width / 2, height / 2 - 58, 0xFFA0A0A0);
+	}
+
+	@Override
+	public boolean isPauseScreen() {
+		return false;
+	}
+}

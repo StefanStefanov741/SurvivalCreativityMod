@@ -12,10 +12,12 @@ import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.network.chat.Component;
+import ortero.survivalcreativity.com.client.KeyActions;
 import ortero.survivalcreativity.com.client.gui.ImaginationControlsScreen;
 import ortero.survivalcreativity.com.client.imagination.ImaginationInteractions;
 import ortero.survivalcreativity.com.client.imagination.ImaginationManager;
 import ortero.survivalcreativity.com.client.imagination.ImaginationShare;
+import ortero.survivalcreativity.com.client.sandbox.Sandbox;
 import ortero.survivalcreativity.com.network.ShareImaginationS2CPayload;
 
 public class SurvivalCreativityModFabricClient implements ClientModInitializer {
@@ -53,10 +55,17 @@ public class SurvivalCreativityModFabricClient implements ClientModInitializer {
 		});
 
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+			if (Sandbox.INSTANCE.owns(handler)) {
+				// Only a private world closing; the real connection is still there.
+				return;
+			}
 			ImaginationManager.INSTANCE.abortSessionForDisconnect(client);
 			ImaginationShare.clearPending();
 		});
 		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
+			if (Sandbox.INSTANCE.owns(handler)) {
+				return;
+			}
 			client.execute(() -> ImaginationManager.INSTANCE.applyPendingRecovery(client));
 		});
 
@@ -66,18 +75,22 @@ public class SurvivalCreativityModFabricClient implements ClientModInitializer {
 			}
 
 			while (ModKeybindsFabric.TOGGLE_EDIT.consumeClick()) {
-				ImaginationManager.INSTANCE.toggleEdit(client);
+				KeyActions.toggleEdit(client);
 			}
 			while (ModKeybindsFabric.SAVE.consumeClick()) {
-				ImaginationManager.INSTANCE.requestSave(client);
+				KeyActions.save(client);
 			}
 			while (ModKeybindsFabric.OPEN_MENU.consumeClick()) {
-				ImaginationManager.INSTANCE.openMenu(client);
+				KeyActions.openMenu(client);
 			}
 			while (ModKeybindsFabric.HIDE_PREVIEW.consumeClick()) {
-				ImaginationManager.INSTANCE.clearPreview(client, true);
+				KeyActions.hidePreview(client);
+			}
+			while (ModKeybindsFabric.SUMMON_BEDROCK.consumeClick()) {
+				KeyActions.summonBedrock(client);
 			}
 
+			KeyActions.tick(client);
 			ImaginationManager.INSTANCE.tick(client);
 			ImaginationShare.tick(client);
 			ImaginationInteractions.PendingPreviewPlace.tick(client);

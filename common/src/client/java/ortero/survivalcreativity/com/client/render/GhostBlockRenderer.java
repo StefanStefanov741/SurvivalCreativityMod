@@ -7,11 +7,14 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockTintSource;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.OrderedSubmitNodeCollector;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.block.FluidModel;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
+import net.minecraft.client.renderer.entity.state.PaintingRenderState;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
@@ -23,16 +26,24 @@ import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Consumer;
 
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
 import ortero.survivalcreativity.com.client.imagination.BlockChange;
@@ -40,6 +51,7 @@ import ortero.survivalcreativity.com.client.imagination.HologramSettings;
 import ortero.survivalcreativity.com.client.imagination.Imagination;
 import ortero.survivalcreativity.com.client.imagination.ImaginationFluids;
 import ortero.survivalcreativity.com.client.imagination.ImaginationManager;
+import ortero.survivalcreativity.com.client.sandbox.Sandbox;
 
 /**
  * Renders hologram overlays only while previewing a saved imagination in survival.
@@ -52,7 +64,101 @@ public final class GhostBlockRenderer {
 	private static final int[] NO_TINT_LAYERS = new int[0];
 	private static final double RENDER_DISTANCE_SQ = 96.0 * 96.0;
 
+	/** Stand-ins for hologram blocks with their own renderer (chests, signs, …), for the shown hologram. */
+	private static final Map<BlockChange, Optional<BlockEntity>> BLOCK_ENTITIES = new IdentityHashMap<>();
+	private static Imagination blockEntitiesOf;
+	private static ClientLevel blockEntitiesLevel;
+
 	private GhostBlockRenderer() {
+	}
+
+	private static BlockEntity blockEntity(ClientLevel level, Imagination overlay, BlockPos pos, BlockChange change) {
+		if (blockEntitiesOf != overlay || blockEntitiesLevel != level) {
+			BLOCK_ENTITIES.clear();
+			blockEntitiesOf = overlay;
+			blockEntitiesLevel = level;
+		}
+		return BLOCK_ENTITIES.computeIfAbsent(change, key -> Optional.ofNullable(
+			BlockEntityModels.create(level, pos, change.imaginedState(), change.imaginedBlockEntity()))).orElse(null);
+	}
+
+	private static void submitGhostBlockEntity(
+		SubmitNodeCollector collector,
+		PoseStack poseStack,
+		CameraRenderState cameraState,
+		BlockPos pos,
+		BlockEntity blockEntity
+	) {
+		Vec3 camera = cameraState.pos;
+		poseStack.pushPose();
+		poseStack.translate(pos.getX() - camera.x, pos.getY() - camera.y, pos.getZ() - camera.z);
+		try {
+			BlockEntityModels.submit(blockEntity, poseStack, collector, cameraState, camera);
+		} catch (RuntimeException e) {
+			LOGGER.debug("Failed to render hologram block entity {}", blockEntity.getBlockState(), e);
+		}
+		poseStack.popPose();
+	}
+
+	/**
+	 * Everything of the hologram in view. See-through things only look right when drawn from
+	 * back to front, and the game draws what it's given grouped by kind, in no fixed order.
+	 */
+	private static final class Parts {
+		private record Part(double distance, @Nullable Consumer<OrderedSubmitNodeCollector> block, @Nullable Consumer<SubmitNodeCollector> model) {
+		}
+
+		/** Orders in between keep what we draw apart from everything else in the world. */
+		private static final int FIRST_ORDER = 10_000;
+		private static final int MAX_GROUPS = 48;
+
+		private final List<Part> parts = new ArrayList<>();
+		private final Vec3 camera;
+
+		private Parts(Vec3 camera) {
+			this.camera = camera;
+		}
+
+		/** Block models, fluids and markers, which are drawn see-through to begin with. */
+		private void addBlock(BlockPos pos, Consumer<OrderedSubmitNodeCollector> drawing) {
+			parts.add(new Part(pos.distToCenterSqr(camera.x, camera.y, camera.z), drawing, null));
+		}
+
+		/** Anything the game would draw solid. */
+		private void addModel(Vec3 centre, Consumer<SubmitNodeCollector> drawing) {
+			parts.add(new Part(centre.distanceToSqr(camera), null, drawing));
+		}
+
+		private void submit(SubmitNodeCollector collector) {
+			parts.sort(Comparator.comparingDouble(Part::distance).reversed());
+			int alpha = HologramSettings.opacityByte();
+			int group = 0;
+			boolean groupHasModels = false;
+			for (Part part : parts) {
+				if (part.model() != null) {
+					groupHasModels = true;
+					TranslucentSubmitter.submit(collector, orderOf(group) + 1, alpha, part.model());
+					continue;
+				}
+				// Within a group blocks come first, so one in front of a model starts the next.
+				if (groupHasModels && group < MAX_GROUPS - 1) {
+					group++;
+					groupHasModels = false;
+				}
+				part.block().accept(collector.order(orderOf(group)));
+			}
+		}
+
+		private static int orderOf(int group) {
+			return FIRST_ORDER + group * (1 + TranslucentSubmitter.ORDERS_USED);
+		}
+	}
+
+	/** The game's "Improved Transparency" can't draw the usual lines, and crashes if asked to. */
+	static RenderType lines() {
+		return Minecraft.getInstance().gameRenderer.useImprovedTransparency()
+			? RenderTypes.linesTranslucentNoDepthWrite()
+			: RenderTypes.linesTranslucent();
 	}
 
 	private static int hologramTint() {
@@ -77,7 +183,8 @@ public final class GhostBlockRenderer {
 
 	public static void renderHologramOverlays(SubmitNodeCollector collector, PoseStack poseStack, LevelRenderState levelState) {
 		ImaginationManager manager = ImaginationManager.INSTANCE;
-		if (!manager.isPreviewing()) {
+		if (!manager.isPreviewing() || Sandbox.INSTANCE.isInside()) {
+			// The hologram belongs to the real world; it waits there while the player is in a private one.
 			return;
 		}
 
@@ -97,6 +204,7 @@ public final class GhostBlockRenderer {
 
 		HologramBlockGetter hologramBlocks = new HologramBlockGetter(level, overlay, manager);
 
+		Parts parts = new Parts(camera);
 		for (var entry : overlay.changes().entrySet()) {
 			BlockPos pos = entry.getKey();
 			if (manager.isSuppressed(pos) || !HologramSettings.isInSlice(pos)) {
@@ -114,13 +222,18 @@ public final class GhostBlockRenderer {
 			if (change.placement()) {
 				if (isObstructedByOriginal(change, real)) {
 					if (!HologramSettings.hideBreaks()) {
-						submitBreakMarker(collector, poseStack, camera, pos, real);
+						parts.addBlock(pos, out -> submitBreakMarker(out, poseStack, camera, pos, real));
 					}
 				} else if (!HologramSettings.hidePlacements()) {
-					submitGhostPlacement(client, collector, poseStack, level, hologramBlocks, overlay, manager, camera, pos, change.imaginedState());
+					parts.addBlock(pos, out -> submitGhostPlacement(
+						client, out, poseStack, level, hologramBlocks, overlay, manager, camera, pos, change.imaginedState()));
+					BlockEntity blockEntity = blockEntity(level, overlay, pos, change);
+					if (blockEntity != null) {
+						parts.addModel(Vec3.atCenterOf(pos), out -> submitGhostBlockEntity(out, poseStack, cameraState, pos, blockEntity));
+					}
 				}
 			} else if (!HologramSettings.hideBreaks()) {
-				submitBreakMarker(collector, poseStack, camera, pos, real);
+				parts.addBlock(pos, out -> submitBreakMarker(out, poseStack, camera, pos, real));
 			}
 		}
 
@@ -132,8 +245,14 @@ public final class GhostBlockRenderer {
 			if (ghost.placement() ? HologramSettings.hidePlacements() : HologramSettings.hideBreaks()) {
 				continue;
 			}
-			submitGhostEntity(dispatcher, collector, poseStack, cameraState, camera, ghost);
+			Entity entity = ghost.entity();
+			if (entity.distanceToSqr(camera.x, camera.y, camera.z) > RENDER_DISTANCE_SQ) {
+				continue;
+			}
+			parts.addModel(entity.getBoundingBox().getCenter(), out ->
+				submitGhostEntity(dispatcher, out, poseStack, cameraState, camera, ghost));
 		}
+		parts.submit(collector);
 	}
 
 	/** Placement done when the live block matches; break done when the spot is empty. */
@@ -161,7 +280,7 @@ public final class GhostBlockRenderer {
 
 	private static void submitGhostPlacement(
 		Minecraft client,
-		SubmitNodeCollector collector,
+		OrderedSubmitNodeCollector collector,
 		PoseStack poseStack,
 		ClientLevel level,
 		HologramBlockGetter hologramBlocks,
@@ -184,7 +303,7 @@ public final class GhostBlockRenderer {
 
 	private static void submitGhostSolid(
 		Minecraft client,
-		SubmitNodeCollector collector,
+		OrderedSubmitNodeCollector collector,
 		PoseStack poseStack,
 		ClientLevel level,
 		Imagination overlay,
@@ -196,9 +315,6 @@ public final class GhostBlockRenderer {
 		var model = client.getModelManager().getBlockStateModelSet().get(state);
 		List<BlockStateModelPart> parts = new ArrayList<>();
 		model.collectParts(RandomSource.create(pos.asLong()), parts);
-		if (parts.isEmpty()) {
-			return;
-		}
 
 		int[] tintLayers = resolveTintLayers(client, state, level, pos);
 
@@ -228,7 +344,7 @@ public final class GhostBlockRenderer {
 
 		VoxelShape shape = state.getShape(level, pos, CollisionContext.empty());
 		if (!shape.isEmpty()) {
-			collector.submitShapeOutline(poseStack, shape, RenderTypes.linesTranslucent(), ghostOutline(), 1.5f, false);
+			collector.submitShapeOutline(poseStack, shape, lines(), ghostOutline(), 1.5f, false);
 		}
 		poseStack.popPose();
 	}
@@ -279,7 +395,7 @@ public final class GhostBlockRenderer {
 
 	private static void submitGhostFluid(
 		Minecraft client,
-		SubmitNodeCollector collector,
+		OrderedSubmitNodeCollector collector,
 		PoseStack poseStack,
 		ClientLevel level,
 		HologramBlockGetter hologramBlocks,
@@ -398,12 +514,11 @@ public final class GhostBlockRenderer {
 		ImaginationManager.GhostEntity ghost
 	) {
 		Entity entity = ghost.entity();
-		if (entity.distanceToSqr(camera.x, camera.y, camera.z) > RENDER_DISTANCE_SQ) {
-			return;
-		}
 		try {
 			EntityRenderState renderState = dispatcher.extractEntity(entity, 0.0f);
 			renderState.outlineColor = ghost.placement() ? ghostOutline() : breakOutline();
+			// Lit like the hologram's blocks, which don't depend on the light where they stand.
+			lightFully(renderState);
 			dispatcher.submit(
 				renderState,
 				cameraState,
@@ -418,8 +533,15 @@ public final class GhostBlockRenderer {
 		}
 	}
 
+	static void lightFully(EntityRenderState renderState) {
+		renderState.lightCoords = FULL_BRIGHT;
+		if (renderState instanceof PaintingRenderState painting) {
+			Arrays.fill(painting.lightCoordsPerBlock, FULL_BRIGHT);
+		}
+	}
+
 	private static void submitBreakMarker(
-		SubmitNodeCollector collector,
+		OrderedSubmitNodeCollector collector,
 		PoseStack poseStack,
 		Vec3 camera,
 		BlockPos pos,
@@ -429,7 +551,7 @@ public final class GhostBlockRenderer {
 		poseStack.translate(pos.getX() - camera.x, pos.getY() - camera.y, pos.getZ() - camera.z);
 		VoxelShape shape = state.getShape(Minecraft.getInstance().level, pos, CollisionContext.empty());
 		if (!shape.isEmpty()) {
-			collector.submitShapeOutline(poseStack, shape, RenderTypes.linesTranslucent(), breakOutline(), 2.5f, false);
+			collector.submitShapeOutline(poseStack, shape, lines(), breakOutline(), 2.5f, false);
 			int wash = ARGB.color(Math.min(120, HologramSettings.opacityByte()), 255, 64, 64);
 			collector.submitCustomGeometry(poseStack, RenderTypes.translucentMovingBlock(), (pose, consumer) -> {
 				fillShapeWash(pose, consumer, shape, wash);

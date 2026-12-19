@@ -3,8 +3,8 @@ package ortero.survivalcreativity.com.client.imagination;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -18,6 +18,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.Entity;
@@ -27,23 +28,24 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
-import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
-import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
-import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
 import ortero.survivalcreativity.com.client.gui.ExitImaginationScreen;
 import ortero.survivalcreativity.com.client.gui.ImaginationListScreen;
 import ortero.survivalcreativity.com.client.gui.SaveImaginationScreen;
+import ortero.survivalcreativity.com.client.prefab.PrefabSession;
+import ortero.survivalcreativity.com.client.sandbox.Sandbox;
+import ortero.survivalcreativity.com.client.sandbox.SandboxServer;
 
 /**
  * Imagination sessions:
  * <ul>
  *   <li><b>Singleplayer</b> — real Creative on the integrated server; snapshot restores the world.</li>
- *   <li><b>Multiplayer</b> — stay in the live world (AFK heartbeat on the server), build only
- *       locally, and revert those local edits on exit so the real world stays in sync.</li>
+ *   <li><b>Multiplayer</b> — the same, but in a private copy of the surroundings
+ *       ({@link SurroundingsWorld}) opened through {@link Sandbox}. The player stays connected,
+ *       their body waits where it is, and the copy is thrown away on exit.</li>
  * </ul>
+ * Either way the world being edited belongs to {@link Minecraft#getSingleplayerServer()}.
  */
 public final class ImaginationManager {
 	public static final ImaginationManager INSTANCE = new ImaginationManager();
@@ -56,14 +58,13 @@ public final class ImaginationManager {
 	private final Set<BlockPos> suppressedPreview = new HashSet<>();
 	private List<GhostEntity> ghostEntities = List.of();
 	private WorldSnapshot sessionSnapshot;
-	/** True when editing on a remote server (no integrated server authority). */
-	private boolean remoteSession;
-	/** Local block edits during remote sessions — reapplied when the server syncs chunks. */
-	private final Map<BlockPos, BlockState> remoteOverlay = new HashMap<>();
-	/** Every block touched while editing (SP + MP) — used to revert on disconnect. */
+	/** True when editing a private copy of a server's world rather than the player's own save. */
+	private boolean privateCopy;
+	private @Nullable PrivateCopyOwner privateCopyOwner;
+	/** Every block touched while editing — used to revert the player's own save on disconnect. */
 	private final Set<BlockPos> sessionDirty = ConcurrentHashMap.newKeySet();
 	/** Positions the local player personally placed or broke (for Blocks material list). */
-	private final Set<BlockPos> playerTouchedBlocks = new HashSet<>();
+	private final Set<BlockPos> playerTouchedBlocks = ConcurrentHashMap.newKeySet();
 	/**
 	 * Kept after session clear so {@link #ensureWorldRevertedBeforeSave} can strip
 	 * imagination blocks on the server thread right before disk write.
@@ -73,8 +74,7 @@ public final class ImaginationManager {
 	private Set<BlockPos> quitGuardDirty = Set.of();
 	private UUID quitGuardPlayer;
 	private net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> quitGuardDimension;
-	private boolean suppressingRemoteDirty;
-	private boolean sendingIdleHeartbeat;
+	private boolean restoringWorld;
 	private GameType previousGameType = GameType.SURVIVAL;
 	private ItemStack[] inventorySnapshot = new ItemStack[0];
 	private int selectedSlotSnapshot;
@@ -106,50 +106,9 @@ public final class ImaginationManager {
 		return sessionSnapshot;
 	}
 
-	/** Multiplayer local-build session (live world keeps syncing; edits are an overlay). */
-	public boolean isRemoteEditing() {
-		return isEditing() && remoteSession;
-	}
-
-	/** AFK body the server still tracks while you build locally. */
-	public Vec3 bodyPosition() {
-		return bodyPosition;
-	}
-
-	/**
-	 * Server sent a teleport correction. We must ACK it (or the connection desyncs — worse
-	 * with other players online, and chat/signing can break) without yanking the local
-	 * imagination camera/player away from where you're building.
-	 */
-	public void acknowledgeServerTeleport(net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket packet) {
-		Minecraft client = Minecraft.getInstance();
-		if (client.getConnection() == null || bodyPosition == null) {
-			return;
-		}
-		var current = new net.minecraft.world.entity.PositionMoveRotation(
-			bodyPosition, Vec3.ZERO, bodyYRot, bodyXRot);
-		var absolute = net.minecraft.world.entity.PositionMoveRotation.calculateAbsolute(
-			current, packet.change(), packet.relatives());
-		bodyPosition = absolute.position();
-		bodyYRot = absolute.yRot();
-		bodyXRot = absolute.xRot();
-
-		client.getConnection().send(
-			new net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket(
-				packet.id(),
-				bodyPosition.x,
-				bodyPosition.y,
-				bodyPosition.z,
-				bodyYRot,
-				bodyXRot
-			));
-		// No extra position packet here: since 26.x the server accepts only one position per
-		// client tick (reset by ServerboundClientTickEndPacket) and kicks with "Invalid move
-		// player packet" otherwise. The ACK alone settles the teleport, as in vanilla.
-	}
-
-	public boolean isSendingIdleHeartbeat() {
-		return sendingIdleHeartbeat;
+	/** Editing a private copy of a server's world: nothing here needs undoing afterwards. */
+	public boolean isPrivateCopy() {
+		return isEditing() && privateCopy;
 	}
 
 	public boolean isPreviewing() {
@@ -216,62 +175,159 @@ public final class ImaginationManager {
 			client.player.sendOverlayMessage(Component.translatable("message.survivalcreativitymod.exit_edit_first"));
 			return;
 		}
+		if (PrefabSession.INSTANCE.isActive()) {
+			PrefabSession.INSTANCE.showBusyHint(client);
+			return;
+		}
+		if (Sandbox.INSTANCE.isRunning()) {
+			return;
+		}
 		if (mode == ImaginationMode.PREVIEWING) {
 			clearPreview(client, false);
 		}
+		if (client.getSingleplayerServer() == null) {
+			openPrivateCopy(client, level, session, existing);
+		} else {
+			beginEdit(client, session, existing, false);
+		}
+	}
 
-		remoteSession = client.getSingleplayerServer() == null;
-		remoteOverlay.clear();
+	/** On a server: continue in {@link #beginEdit} once the player is inside their private copy. */
+	private void openPrivateCopy(Minecraft client, ClientLevel level, Imagination session, boolean existing) {
+		LocalPlayer player = client.player;
+		if (player.isDeadOrDying() || player.isSleeping()) {
+			player.sendOverlayMessage(Component.translatable("message.survivalcreativitymod.edit_cannot_start"));
+			return;
+		}
+		boolean opened = Sandbox.INSTANCE.open(
+			client,
+			SurroundingsWorld.copy(level, player),
+			new PrivateCopyOwner(session, existing),
+			Component.translatable("screen.survivalcreativitymod.edit_preparing"));
+		if (!opened) {
+			client.gui.setScreen(null);
+			player.sendOverlayMessage(Component.translatable("message.survivalcreativitymod.edit_start_failed"));
+		}
+	}
+
+	private final class PrivateCopyOwner implements Sandbox.Owner {
+		private final Imagination session;
+		private final boolean existing;
+		private boolean saved;
+		private @Nullable String keptAs;
+		private volatile @Nullable Imagination rescued;
+
+		private PrivateCopyOwner(Imagination session, boolean existing) {
+			this.session = session;
+			this.existing = existing;
+		}
+
+		@Override
+		public void onEntered(Minecraft client, SandboxServer server) {
+			beginEdit(client, session, existing, true);
+			if (!isEditing()) {
+				Sandbox.INSTANCE.end(client, Sandbox.EndReason.FAILED);
+				return;
+			}
+			privateCopyOwner = this;
+			server.setRescue(() -> rescued = createPrivateDiff(server.overworld()));
+		}
+
+		@Override
+		public void onLeaving(Minecraft client, SandboxServer server, Sandbox.EndReason reason) {
+			if (reason != Sandbox.EndReason.LEFT && isEditing()) {
+				Imagination diff = rescued != null ? rescued : buildDiff(client);
+				keptAs = keepInterrupted(client, diff);
+			}
+		}
+
+		@Override
+		public void onEnded(Minecraft client, Sandbox.EndReason reason, boolean entered) {
+			boolean wasEditing = isEditing();
+			privateCopyOwner = null;
+			ImaginationWorldControls.INSTANCE.forgetSession();
+			clearSessionState();
+			LocalPlayer player = client.player;
+			if (player == null) {
+				return;
+			}
+			switch (reason) {
+				case LEFT -> {
+					if (wasEditing) {
+						player.sendOverlayMessage(Component.translatable(saved
+							? "message.survivalcreativitymod.load_hint"
+							: "message.survivalcreativitymod.edit_exit_remote"));
+					}
+				}
+				case DISCONNECT -> {
+				}
+				case WORLD_CHANGE -> notifyInterrupted(player, "message.survivalcreativitymod.edit_world_changed");
+				case DEATH -> notifyInterrupted(player, "message.survivalcreativitymod.edit_died");
+				case FAILED -> {
+					if (wasEditing) {
+						notifyInterrupted(player, "message.survivalcreativitymod.edit_crashed");
+					} else {
+						player.sendOverlayMessage(
+							Component.translatable("message.survivalcreativitymod.edit_start_failed"));
+					}
+				}
+			}
+		}
+
+		private void notifyInterrupted(LocalPlayer player, String key) {
+			player.sendSystemMessage(Component.translatable(key));
+			if (keptAs != null) {
+				player.sendSystemMessage(Component.translatable("message.survivalcreativitymod.edit_kept", keptAs));
+			}
+		}
+	}
+
+	/**
+	 * Starts editing the world of the current {@link Minecraft#getSingleplayerServer()}: the
+	 * player's own save, or a private copy they have just arrived in.
+	 */
+	private void beginEdit(Minecraft client, Imagination session, boolean existing, boolean inPrivateCopy) {
+		MinecraftServer server = client.getSingleplayerServer();
+		if (server == null || client.player == null || client.gameMode == null) {
+			return;
+		}
 		sessionDirty.clear();
 		playerTouchedBlocks.clear();
 		if (existing && session.playerEditedPositions() != null) {
 			playerTouchedBlocks.addAll(session.playerEditedPositions());
 		}
-		suppressingRemoteDirty = false;
+		restoringWorld = false;
+		privateCopy = inPrivateCopy;
 		working = session;
 		previousGameType = client.gameMode.getPlayerMode();
 		snapshotInventory(client.player);
 		snapshotBody(client.player);
 
-		if (!remoteSession) {
-			MinecraftServer server = client.getSingleplayerServer();
-			UUID uuid = client.player.getUUID();
-			Vec3 center = client.player.position();
-			WorldSnapshot[] holder = new WorldSnapshot[1];
-			if (server != null) {
-				server.executeBlocking(() -> {
-					var serverPlayer = server.getPlayerList().getPlayer(uuid);
-					if (serverPlayer != null) {
-						holder[0] = WorldSnapshot.capture(
-							serverPlayer.level(),
-							center,
-							WorldSnapshot.DEFAULT_RADIUS,
-							uuid
-						);
-					}
-				});
+		UUID uuid = client.player.getUUID();
+		Vec3 center = client.player.position();
+		WorldSnapshot[] holder = new WorldSnapshot[1];
+		server.executeBlocking(() -> {
+			var serverPlayer = server.getPlayerList().getPlayer(uuid);
+			if (serverPlayer != null) {
+				holder[0] = WorldSnapshot.capture(
+					serverPlayer.level(),
+					center,
+					WorldSnapshot.DEFAULT_RADIUS,
+					uuid
+				);
 			}
-			sessionSnapshot = holder[0];
-			if (sessionSnapshot == null) {
-				client.player.sendOverlayMessage(Component.translatable("message.survivalcreativitymod.save_failed"));
-				working = null;
-				inventorySnapshot = new ItemStack[0];
-				bodyPosition = null;
-				return;
-			}
-		} else {
-			sessionSnapshot = WorldSnapshot.capture(
-				level,
-				client.player.position(),
-				WorldSnapshot.DEFAULT_RADIUS,
-				client.player.getUUID()
-			);
+		});
+		sessionSnapshot = holder[0];
+		if (sessionSnapshot == null) {
+			client.player.sendOverlayMessage(Component.translatable("message.survivalcreativitymod.save_failed"));
+			clearSessionState();
+			return;
 		}
 
-		if (!remoteSession) {
+		if (!privateCopy) {
 			ImaginationRecovery.write(
 				client,
-				client.player.getUUID(),
+				uuid,
 				previousGameType,
 				copyInventorySnapshot(),
 				selectedSlotSnapshot,
@@ -287,22 +343,19 @@ public final class ImaginationManager {
 		mode = ImaginationMode.EDITING;
 		if (existing && !session.isEmpty()) {
 			applyImaginationToWorld(client, session);
-			if (remoteSession) {
-				seedRemoteDirtyFromImagination(client, session);
-			}
 		}
 
-		ImaginationWorldControls.INSTANCE.beginSession(client, remoteSession);
+		ImaginationWorldControls.INSTANCE.beginSession(client);
 		if (existing) {
 			client.player.sendOverlayMessage(
 				Component.translatable(
-					remoteSession
+					privateCopy
 						? "message.survivalcreativitymod.edit_existing_remote"
 						: "message.survivalcreativitymod.edit_existing",
 					session.name()));
 		} else {
 			client.player.sendOverlayMessage(Component.translatable(
-				remoteSession
+				privateCopy
 					? "message.survivalcreativitymod.edit_enter_remote"
 					: "message.survivalcreativitymod.edit_enter"));
 		}
@@ -343,40 +396,67 @@ public final class ImaginationManager {
 		}
 	}
 
-	private Imagination buildDiff(Minecraft client) {
+	private @Nullable Imagination buildDiff(Minecraft client) {
 		if (sessionSnapshot == null || working == null || client.level == null) {
 			return null;
 		}
-		Imagination diff;
-		if (!remoteSession) {
-			MinecraftServer server = client.getSingleplayerServer();
-			if (server == null || client.player == null) {
-				return null;
-			}
-			UUID uuid = client.player.getUUID();
-			String name = working.name();
-			UUID id = working.id();
-			long createdAt = working.createdAt();
-			Imagination[] holder = new Imagination[1];
-			server.executeBlocking(() -> {
-				var serverPlayer = server.getPlayerList().getPlayer(uuid);
-				if (serverPlayer != null) {
-					holder[0] = sessionSnapshot.createDiff(serverPlayer.level(), name, id, createdAt);
-				}
-			});
-			diff = holder[0];
-		} else {
-			diff = sessionSnapshot.createDiff(
-				client.level,
-				working.name(),
-				working.id(),
-				working.createdAt()
-			);
+		MinecraftServer server = client.getSingleplayerServer();
+		if (server == null || client.player == null) {
+			return null;
 		}
+		UUID uuid = client.player.getUUID();
+		Imagination[] holder = new Imagination[1];
+		server.executeBlocking(() -> {
+			var serverPlayer = server.getPlayerList().getPlayer(uuid);
+			if (serverPlayer == null) {
+				return;
+			}
+			holder[0] = privateCopy
+				? createPrivateDiff(serverPlayer.level())
+				: sessionSnapshot.createDiff(serverPlayer.level(), working.name(), working.id(), working.createdAt());
+		});
+		Imagination diff = holder[0];
 		if (diff != null) {
 			attachPlayerMaterials(diff);
 		}
 		return diff;
+	}
+
+	/**
+	 * Server thread. In a copied world machines run on what the client happened to know about
+	 * them, so their contents drift from the start. Data of an unchanged block only counts as an
+	 * edit where the player actually did something.
+	 */
+	private @Nullable Imagination createPrivateDiff(Level level) {
+		WorldSnapshot snapshot = sessionSnapshot;
+		Imagination session = working;
+		if (snapshot == null || session == null) {
+			return null;
+		}
+		Imagination diff = snapshot.createDiff(level, session.name(), session.id(), session.createdAt());
+		Map<BlockPos, BlockChange> edits = new LinkedHashMap<>(diff.changes());
+		edits.entrySet().removeIf(entry -> {
+			BlockChange change = entry.getValue();
+			BlockPos pos = entry.getKey();
+			return change.placement()
+				&& change.imaginedState().equals(change.originalState())
+				&& !session.changes().containsKey(pos)
+				&& !isTouchedByPlayer(pos);
+		});
+		return new Imagination(diff.id(), diff.name(), diff.createdAt(), edits, diff.entityChanges());
+	}
+
+	/** Includes neighbours: the other half of a double chest changes along with the clicked one. */
+	private boolean isTouchedByPlayer(BlockPos pos) {
+		if (playerTouchedBlocks.contains(pos)) {
+			return true;
+		}
+		for (Direction direction : Direction.values()) {
+			if (playerTouchedBlocks.contains(pos.relative(direction))) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -403,32 +483,24 @@ public final class ImaginationManager {
 			return;
 		}
 
-		client.gui.setScreen(null);
-		boolean wasRemote = remoteSession;
+		if (privateCopy) {
+			if (privateCopyOwner != null) {
+				privateCopyOwner.saved = saved;
+			}
+			Sandbox.INSTANCE.leave(client);
+			return;
+		}
 
-		if (remoteSession && sessionSnapshot != null && client.level instanceof ClientLevel clientLevel) {
-			suppressingRemoteDirty = true;
-			try {
-				sessionSnapshot.restoreRemoteClient(clientLevel, remoteDirtyPositions());
-			} finally {
-				suppressingRemoteDirty = false;
-				remoteOverlay.clear();
-				sessionDirty.clear();
-			}
-			if (client.player != null && bodyPosition != null) {
-				client.player.snapTo(bodyPosition.x, bodyPosition.y, bodyPosition.z, bodyYRot, bodyXRot);
-				client.player.setDeltaMovement(Vec3.ZERO);
-				client.player.refreshChatAbilities();
-			}
-		} else if (sessionSnapshot != null) {
+		client.gui.setScreen(null);
+		if (sessionSnapshot != null) {
 			Set<BlockPos> clientPositions = clientRestorePositions();
 			sessionSnapshot.restore(client);
 			if (client.level instanceof ClientLevel clientLevel) {
-				suppressingRemoteDirty = true;
+				restoringWorld = true;
 				try {
-					sessionSnapshot.restoreRemoteClient(clientLevel, clientPositions, false);
+					sessionSnapshot.refreshClient(clientLevel, clientPositions);
 				} finally {
-					suppressingRemoteDirty = false;
+					restoringWorld = false;
 				}
 			}
 			restoreBody(client);
@@ -440,9 +512,6 @@ public final class ImaginationManager {
 		ImaginationRecovery.clear(client);
 		ImaginationRecovery.clearPendingWorldRevert(client);
 		clearSessionState();
-		if (wasRemote) {
-			resyncServerAfterRemoteSession(client);
-		}
 
 		if (client.player != null) {
 			if (saved) {
@@ -454,7 +523,7 @@ public final class ImaginationManager {
 	}
 
 	public void prepareForWorldSave(Minecraft client) {
-		if (mode != ImaginationMode.EDITING || remoteSession) {
+		if (mode != ImaginationMode.EDITING || privateCopy) {
 			return;
 		}
 
@@ -563,7 +632,7 @@ public final class ImaginationManager {
 		if (!quitGuardActive || quitGuardSnapshot == null || server == null) {
 			return;
 		}
-		suppressingRemoteDirty = true;
+		restoringWorld = true;
 		try {
 			for (var level : server.getAllLevels()) {
 				if (quitGuardDimension != null && !level.dimension().equals(quitGuardDimension)) {
@@ -580,7 +649,7 @@ public final class ImaginationManager {
 		} catch (Exception e) {
 			SurvivalCreativityMod.LOGGER.error("Quit-guard world revert failed", e);
 		} finally {
-			suppressingRemoteDirty = false;
+			restoringWorld = false;
 		}
 	}
 
@@ -633,12 +702,9 @@ public final class ImaginationManager {
 			if (diff == null || diff.isEmpty()) {
 				return;
 			}
-			String stamp = java.time.LocalDateTime.now()
-				.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
-			diff.setName("Disconnected " + stamp);
 			diff = new Imagination(
 				UUID.randomUUID(),
-				diff.name(),
+				interruptedName(),
 				System.currentTimeMillis(),
 				diff.changes(),
 				diff.entityChanges()
@@ -648,6 +714,35 @@ public final class ImaginationManager {
 			SurvivalCreativityMod.LOGGER.info("Auto-saved interrupted imagination as \"{}\"", diff.name());
 		} catch (Exception e) {
 			SurvivalCreativityMod.LOGGER.error("Failed to auto-save disconnected imagination", e);
+		}
+	}
+
+	private static String interruptedName() {
+		return "Disconnected " + java.time.LocalDateTime.now()
+			.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+	}
+
+	/** Saves what was built in a private copy that has to close early. Returns its name. */
+	private @Nullable String keepInterrupted(Minecraft client, @Nullable Imagination diff) {
+		if (diff == null || diff.isEmpty()) {
+			return null;
+		}
+		try {
+			Imagination kept = new Imagination(
+				UUID.randomUUID(),
+				interruptedName(),
+				System.currentTimeMillis(),
+				diff.changes(),
+				diff.entityChanges(),
+				diff.playerMaterials(),
+				diff.playerEditedPositions()
+			);
+			ImaginationStorage.save(client, kept);
+			SurvivalCreativityMod.LOGGER.info("Auto-saved interrupted imagination as \"{}\"", kept.name());
+			return kept.name();
+		} catch (IOException | RuntimeException e) {
+			SurvivalCreativityMod.LOGGER.error("Failed to auto-save interrupted imagination", e);
+			return null;
 		}
 	}
 
@@ -708,92 +803,14 @@ public final class ImaginationManager {
 		}
 	}
 
+	/** A private copy is closed by {@link Sandbox} itself, so this only concerns the player's own save. */
 	public void abortSessionForDisconnect(Minecraft client) {
-		if (mode != ImaginationMode.EDITING) {
-			return;
-		}
-		if (remoteSession) {
-			endInterruptedRemoteSession(client);
-			return;
-		}
 		prepareForWorldSave(client);
-	}
-
-	/**
-	 * The server is about to replace the world or player (server switch through a proxy,
-	 * respawn, dimension change). The session belongs to the old world, so it must end
-	 * now — auto-saved like a disconnect — while that world is still loaded. Continuing
-	 * would diff, save and restore against the wrong world and keep heartbeating an
-	 * outdated body position.
-	 */
-	public void abortSessionForWorldChange(Minecraft client) {
-		if (!isRemoteEditing()) {
-			return;
-		}
-		SurvivalCreativityMod.LOGGER.info("World changed during imagination — ending session and auto-saving");
-		endInterruptedRemoteSession(client);
-		if (client.player != null) {
-			client.player.sendSystemMessage(
-				Component.translatable("message.survivalcreativitymod.edit_world_changed"));
-		}
-	}
-
-	private void endInterruptedRemoteSession(Minecraft client) {
-		autoSaveDisconnected(client);
-		ImaginationWorldControls.INSTANCE.endSession(client);
-		if (sessionSnapshot != null && client.level instanceof ClientLevel clientLevel) {
-			suppressingRemoteDirty = true;
-			try {
-				sessionSnapshot.restoreRemoteClient(clientLevel, remoteDirtyPositions());
-			} finally {
-				suppressingRemoteDirty = false;
-				remoteOverlay.clear();
-				sessionDirty.clear();
-			}
-		}
-		if (client.player != null && bodyPosition != null) {
-			client.player.snapTo(bodyPosition.x, bodyPosition.y, bodyPosition.z, bodyYRot, bodyXRot);
-			client.player.setDeltaMovement(Vec3.ZERO);
-		}
-		restoreInventory(client.player);
-		setCreativeMode(client, false);
-		clearSessionState();
-		preview = null;
-		ghostEntities = List.of();
-		suppressedPreview.clear();
-	}
-
-	/**
-	 * Outbound gameplay packets were withheld during the session, but the client still
-	 * recorded them as sent. Tell the server the real hotbar slot, input and sprint state
-	 * so it does not keep acting on stale values (or on ones it never saw).
-	 */
-	private static void resyncServerAfterRemoteSession(Minecraft client) {
-		LocalPlayer player = client.player;
-		if (player == null || client.getConnection() == null) {
-			return;
-		}
-		var connection = client.getConnection();
-		connection.send(new ServerboundSetCarriedItemPacket(player.getInventory().getSelectedSlot()));
-		connection.send(new ServerboundPlayerInputPacket(player.input.keyPresses));
-		connection.send(new ServerboundPlayerCommandPacket(
-			player,
-			player.isSprinting()
-				? ServerboundPlayerCommandPacket.Action.START_SPRINTING
-				: ServerboundPlayerCommandPacket.Action.STOP_SPRINTING));
-	}
-
-	public void onDisconnect() {
-		abortSessionForDisconnect(Minecraft.getInstance());
 	}
 
 	/** After disconnect saves finish — drop in-memory quit-guard (pending file remains for join). */
 	public void onDisconnectFinished() {
 		clearQuitGuard();
-	}
-
-	private Set<BlockPos> remoteDirtyPositions() {
-		return clientRestorePositions();
 	}
 
 	/**
@@ -803,7 +820,6 @@ public final class ImaginationManager {
 	 */
 	private Set<BlockPos> clientRestorePositions() {
 		Set<BlockPos> positions = new HashSet<>(sessionDirty);
-		positions.addAll(remoteOverlay.keySet());
 		positions.addAll(playerTouchedBlocks);
 		if (working != null) {
 			positions.addAll(working.changes().keySet());
@@ -822,12 +838,10 @@ public final class ImaginationManager {
 	private void clearSessionState() {
 		working = null;
 		sessionSnapshot = null;
-		remoteSession = false;
-		remoteOverlay.clear();
+		privateCopy = false;
 		sessionDirty.clear();
 		playerTouchedBlocks.clear();
-		suppressingRemoteDirty = false;
-		sendingIdleHeartbeat = false;
+		restoringWorld = false;
 		inventorySnapshot = new ItemStack[0];
 		bodyPosition = null;
 		mode = ImaginationMode.IDLE;
@@ -842,14 +856,18 @@ public final class ImaginationManager {
 	}
 
 	public void ensureSessionBlockCaptured(Level level, BlockPos pos) {
-		if (!isEditing() || suppressingRemoteDirty || sessionSnapshot == null || level == null) {
+		if (!isEditing() || restoringWorld || sessionSnapshot == null || level == null) {
+			return;
+		}
+		if (privateCopy && level.isClientSide()) {
+			// The private server is the one that knows; a client level may even be the real world's.
 			return;
 		}
 		sessionSnapshot.ensureCaptured(level, pos);
 	}
 
 	public void onSessionBlockChanged(BlockPos pos, BlockState state) {
-		if (!isEditing() || suppressingRemoteDirty || sessionSnapshot == null) {
+		if (!isEditing() || privateCopy || restoringWorld || sessionSnapshot == null) {
 			return;
 		}
 		if (!sessionSnapshot.contains(pos)) {
@@ -859,55 +877,8 @@ public final class ImaginationManager {
 		BlockPos key = pos.immutable();
 		if (original != null && original.equals(state)) {
 			sessionDirty.remove(key);
-			remoteOverlay.remove(key);
 		} else {
 			sessionDirty.add(key);
-			if (remoteSession) {
-				remoteOverlay.put(key, state);
-			}
-		}
-	}
-
-	@Deprecated
-	public void onRemoteClientBlockChanged(BlockPos pos, BlockState state) {
-		onSessionBlockChanged(pos, state);
-	}
-
-	public void reapplyRemoteOverlay(BlockPos pos) {
-		if (!isRemoteEditing() || remoteOverlay.isEmpty()) {
-			return;
-		}
-		BlockState overlay = remoteOverlay.get(pos);
-		if (overlay == null) {
-			return;
-		}
-		Minecraft client = Minecraft.getInstance();
-		if (!(client.level instanceof ClientLevel level)) {
-			return;
-		}
-		suppressingRemoteDirty = true;
-		try {
-			level.setBlock(pos, overlay, 3);
-		} finally {
-			suppressingRemoteDirty = false;
-		}
-	}
-
-	public void reapplyRemoteOverlayAll() {
-		if (!isRemoteEditing() || remoteOverlay.isEmpty()) {
-			return;
-		}
-		Minecraft client = Minecraft.getInstance();
-		if (!(client.level instanceof ClientLevel level)) {
-			return;
-		}
-		suppressingRemoteDirty = true;
-		try {
-			for (Map.Entry<BlockPos, BlockState> entry : remoteOverlay.entrySet()) {
-				level.setBlock(entry.getKey(), entry.getValue(), 3);
-			}
-		} finally {
-			suppressingRemoteDirty = false;
 		}
 	}
 
@@ -1021,68 +992,33 @@ public final class ImaginationManager {
 	}
 
 	public void tick(Minecraft client) {
-		if (!isEditing() || client.gameMode == null || client.player == null) {
+		// In a private copy the server's word is final, so commands like /gamemode just work.
+		if (!isEditing() || privateCopy || client.gameMode == null || client.player == null) {
 			return;
 		}
 		if (client.gameMode.getPlayerMode() != GameType.CREATIVE) {
 			client.gameMode.setLocalMode(GameType.CREATIVE);
 		}
-		if (remoteSession) {
-			applyLocalCreativeAbilities(client.player, true);
-		}
 	}
-
-	/**
-	 * Stay AFK on the server at the enter position while moving freely locally: called in
-	 * place of each movement packet the game sends during a multiplayer imagination, with a
-	 * packet of the same kind describing the AFK body instead. That keeps exactly the game's
-	 * own timing and count — since 26.x the server accepts one position per client tick
-	 * (reset by the tick-end packet) and kicks with "Invalid move player packet" otherwise,
-	 * e.g. for an extra heartbeat followed by the game's own update after Save / Discard.
-	 */
-	public void sendBodyInPlaceOfMove(Minecraft client, ServerboundMovePlayerPacket original) {
-		if (bodyPosition == null || client.getConnection() == null) {
-			return;
-		}
-		ServerboundMovePlayerPacket replacement;
-		if (original.hasPosition() && original.hasRotation()) {
-			replacement = new ServerboundMovePlayerPacket.PosRot(bodyPosition, bodyYRot, bodyXRot, true, false);
-		} else if (original.hasPosition()) {
-			replacement = new ServerboundMovePlayerPacket.Pos(bodyPosition, true, false);
-		} else if (original.hasRotation()) {
-			replacement = new ServerboundMovePlayerPacket.Rot(bodyYRot, bodyXRot, true, false);
-		} else {
-			replacement = new ServerboundMovePlayerPacket.StatusOnly(true, false);
-		}
-		sendingIdleHeartbeat = true;
-		try {
-			client.getConnection().send(replacement);
-		} finally {
-			sendingIdleHeartbeat = false;
-		}
-	}
-
 
 	private void setCreativeMode(Minecraft client, boolean creative) {
 		GameType target = creative ? GameType.CREATIVE : (previousGameType != null ? previousGameType : GameType.SURVIVAL);
 		if (client.gameMode != null) {
 			client.gameMode.setLocalMode(target);
 		}
-		if (!remoteSession) {
-			MinecraftServer server = client.getSingleplayerServer();
-			if (server != null && client.player != null) {
-				UUID uuid = client.player.getUUID();
-				Runnable apply = () -> {
-					var serverPlayer = server.getPlayerList().getPlayer(uuid);
-					if (serverPlayer != null) {
-						serverPlayer.setGameMode(target);
-					}
-				};
-				if (server.isSameThread()) {
-					apply.run();
-				} else {
-					server.executeBlocking(apply);
+		MinecraftServer server = client.getSingleplayerServer();
+		if (server != null && client.player != null) {
+			UUID uuid = client.player.getUUID();
+			Runnable apply = () -> {
+				var serverPlayer = server.getPlayerList().getPlayer(uuid);
+				if (serverPlayer != null) {
+					serverPlayer.setGameMode(target);
 				}
+			};
+			if (server.isSameThread()) {
+				apply.run();
+			} else {
+				server.executeBlocking(apply);
 			}
 		}
 		if (client.player != null) {
@@ -1092,9 +1028,7 @@ public final class ImaginationManager {
 				var abilities = client.player.getAbilities();
 				target.updatePlayerAbilities(abilities);
 				abilities.flying = false;
-				if (!remoteSession) {
-					client.player.onUpdateAbilities();
-				}
+				client.player.onUpdateAbilities();
 			}
 		}
 	}
@@ -1110,38 +1044,18 @@ public final class ImaginationManager {
 	}
 
 	private void applyImaginationToWorld(Minecraft client, Imagination imagination) {
-		if (!remoteSession) {
-			MinecraftServer server = client.getSingleplayerServer();
-			if (server == null || client.player == null) {
+		MinecraftServer server = client.getSingleplayerServer();
+		if (server == null || client.player == null) {
+			return;
+		}
+		UUID uuid = client.player.getUUID();
+		server.executeBlocking(() -> {
+			var serverPlayer = server.getPlayerList().getPlayer(uuid);
+			if (serverPlayer == null) {
 				return;
 			}
-			UUID uuid = client.player.getUUID();
-			server.executeBlocking(() -> {
-				var serverPlayer = server.getPlayerList().getPlayer(uuid);
-				if (serverPlayer == null) {
-					return;
-				}
-				WorldSnapshot.applyImagination(serverPlayer.level(), imagination);
-			});
-			return;
-		}
-		if (client.level != null) {
-			WorldSnapshot.applyImagination(client.level, imagination);
-		}
-	}
-
-	private void seedRemoteDirtyFromImagination(Minecraft client, Imagination imagination) {
-		if (client.level == null || sessionSnapshot == null) {
-			return;
-		}
-		for (BlockPos pos : imagination.changes().keySet()) {
-			if (!sessionSnapshot.contains(pos)) {
-				continue;
-			}
-			BlockPos key = pos.immutable();
-			sessionDirty.add(key);
-			remoteOverlay.put(key, client.level.getBlockState(key));
-		}
+			WorldSnapshot.applyImagination(serverPlayer.level(), imagination);
+		});
 	}
 
 	private void snapshotBody(LocalPlayer player) {
@@ -1206,27 +1120,25 @@ public final class ImaginationManager {
 		}
 		inventory.setSelectedSlot(selected);
 
-		if (!remoteSession) {
-			MinecraftServer server = Minecraft.getInstance().getSingleplayerServer();
-			if (server != null) {
-				UUID uuid = player.getUUID();
-				Runnable apply = () -> {
-					var serverPlayer = server.getPlayerList().getPlayer(uuid);
-					if (serverPlayer == null) {
-						return;
-					}
-					Inventory serverInv = serverPlayer.getInventory();
-					int serverSize = Math.min(copy.length, serverInv.getContainerSize());
-					for (int i = 0; i < serverSize; i++) {
-						serverInv.setItem(i, copy[i].copy());
-					}
-					serverInv.setSelectedSlot(selected);
-				};
-				if (server.isSameThread()) {
-					apply.run();
-				} else {
-					server.executeBlocking(apply);
+		MinecraftServer server = Minecraft.getInstance().getSingleplayerServer();
+		if (server != null) {
+			UUID uuid = player.getUUID();
+			Runnable apply = () -> {
+				var serverPlayer = server.getPlayerList().getPlayer(uuid);
+				if (serverPlayer == null) {
+					return;
 				}
+				Inventory serverInv = serverPlayer.getInventory();
+				int serverSize = Math.min(copy.length, serverInv.getContainerSize());
+				for (int i = 0; i < serverSize; i++) {
+					serverInv.setItem(i, copy[i].copy());
+				}
+				serverInv.setSelectedSlot(selected);
+			};
+			if (server.isSameThread()) {
+				apply.run();
+			} else {
+				server.executeBlocking(apply);
 			}
 		}
 

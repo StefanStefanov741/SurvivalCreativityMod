@@ -10,6 +10,8 @@ import net.minecraft.world.item.ItemStack;
  * Tallies blocks to place (−) and blocks to mine (+) for a hologram, kept separate.
  */
 public final class ImaginationMaterials {
+	private static final int MAX_MESSAGE_LENGTH = 240;
+
 	private ImaginationMaterials() {
 	}
 
@@ -51,50 +53,40 @@ public final class ImaginationMaterials {
 		}
 
 		public List<String> asChatMessages(String hologramName) {
-			List<String> messages = new ArrayList<>();
 			String header = "[Imagination] " + hologramName;
-			messages.add(header);
 			if (!supported) {
-				messages.add("(block list unavailable — older mod version)");
-				return messages;
+				return List.of(header, "(block list unavailable — older mod version)");
 			}
-			StringBuilder current = new StringBuilder();
-			Runnable flush = () -> {
-				if (!current.isEmpty()) {
-					messages.add(current.toString().trim());
-					current.setLength(0);
-				}
-			};
-			for (Entry entry : toPlace) {
-				appendChunk(current, entry.line(), flush);
+			if (isEmpty()) {
+				return List.of(header, "(no block changes)");
 			}
-			for (Entry entry : toBreak) {
-				appendChunk(current, entry.line(), flush);
-			}
-			flush.run();
-			if (messages.size() == 1 && isEmpty()) {
-				messages.add("(no block changes)");
-			}
-			return messages;
+			List<String> lines = new ArrayList<>();
+			toPlace.forEach(entry -> lines.add(entry.line()));
+			toBreak.forEach(entry -> lines.add(entry.line()));
+			return chatMessages(header, lines, " ");
 		}
+	}
 
-		private static void appendChunk(StringBuilder current, String line, Runnable flush) {
-			if (current.isEmpty()) {
-				if (line.length() > 240) {
-					current.append(line, 0, 240);
-					flush.run();
-				} else {
-					current.append(line);
-				}
-				return;
+	/** The header, then as many lines per message as fit. */
+	public static List<String> chatMessages(String header, List<String> lines, String separator) {
+		List<String> messages = new ArrayList<>();
+		messages.add(header);
+		StringBuilder current = new StringBuilder();
+		for (String line : lines) {
+			String part = line.length() > MAX_MESSAGE_LENGTH ? line.substring(0, MAX_MESSAGE_LENGTH) : line;
+			if (!current.isEmpty() && current.length() + separator.length() + part.length() > MAX_MESSAGE_LENGTH) {
+				messages.add(current.toString());
+				current.setLength(0);
 			}
-			if (current.length() + 1 + line.length() > 240) {
-				flush.run();
-				current.append(line.length() > 240 ? line.substring(0, 240) : line);
-			} else {
-				current.append(' ').append(line);
+			if (!current.isEmpty()) {
+				current.append(separator);
 			}
+			current.append(part);
 		}
+		if (!current.isEmpty()) {
+			messages.add(current.toString());
+		}
+		return messages;
 	}
 
 	public static Summary summarize(Imagination imagination) {

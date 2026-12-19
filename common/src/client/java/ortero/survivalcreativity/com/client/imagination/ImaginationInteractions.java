@@ -10,6 +10,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 
+import ortero.survivalcreativity.com.client.sandbox.Sandbox;
+
 /**
  * Preview hologram sync only. While editing, vanilla creative handles everything.
  */
@@ -24,7 +26,7 @@ public final class ImaginationInteractions {
 			return InteractionResult.PASS;
 		}
 		ImaginationManager manager = ImaginationManager.INSTANCE;
-		if (manager.isEditing()) {
+		if (manager.isEditing() || Sandbox.INSTANCE.isInside()) {
 			return InteractionResult.PASS;
 		}
 		if (manager.isPreviewing() && hitResult instanceof BlockHitResult blockHit) {
@@ -35,6 +37,9 @@ public final class ImaginationInteractions {
 	}
 
 	public static void onBlockBroken(Level level, Player player, BlockPos pos, BlockState state) {
+		if (Sandbox.INSTANCE.isInside()) {
+			return;
+		}
 		ImaginationManager.INSTANCE.onRealBlockBroken(pos, state);
 	}
 

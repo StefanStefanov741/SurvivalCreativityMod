@@ -33,6 +33,7 @@ public final class ImaginedEntities {
 			|| type == EntityTypes.GLOW_ITEM_FRAME
 			|| type == EntityTypes.PAINTING
 			|| type == EntityTypes.LEASH_KNOT
+			|| type == EntityTypes.CUSHION
 			|| type == EntityTypes.BLOCK_DISPLAY
 			|| type == EntityTypes.ITEM_DISPLAY
 			|| type == EntityTypes.TEXT_DISPLAY;

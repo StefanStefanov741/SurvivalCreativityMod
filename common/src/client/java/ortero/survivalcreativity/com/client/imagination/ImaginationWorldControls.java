@@ -40,12 +40,11 @@ import ortero.survivalcreativity.com.SurvivalCreativityMod;
 
 /**
  * Imagination-only world controls (time, weather, cleanup, fire).
- * Singleplayer changes are snapshotted and restored on exit; multiplayer uses client overlays.
+ * They act on the world being edited and are put back on exit (a private copy just disappears).
  */
 public final class ImaginationWorldControls {
 	public static final ImaginationWorldControls INSTANCE = new ImaginationWorldControls();
 
-	private static final int OVERWORLD_PERIOD = 24_000;
 	private static final int DAY_TICKS = 1_000;
 	private static final int NIGHT_TICKS = 13_000;
 	private static final int WEATHER_DURATION = 6000;
@@ -53,11 +52,6 @@ public final class ImaginationWorldControls {
 	private @Nullable ClockState singleplayerClockSnapshot;
 	private @Nullable WeatherSnapshot singleplayerWeatherSnapshot;
 	private @Nullable Integer singleplayerFireSpreadSnapshot;
-
-	private boolean remoteOverrideActive;
-	private long remoteTotalTicks;
-	private boolean remoteFrozen;
-	private long remoteLastGameTime = -1L;
 
 	private float savedRainLevel;
 	private float savedThunderLevel;
@@ -80,7 +74,7 @@ public final class ImaginationWorldControls {
 			&& suppressedEntities.contains(entity.getUUID());
 	}
 
-	public void beginSession(Minecraft client, boolean remoteSession) {
+	public void beginSession(Minecraft client) {
 		endSession(client);
 		if (client.level == null) {
 			return;
@@ -90,13 +84,6 @@ public final class ImaginationWorldControls {
 		fireSpreadDisabled = false;
 
 		Holder<WorldClock> clock = overworldClock(client);
-		if (remoteSession) {
-			remoteOverrideActive = true;
-			remoteTotalTicks = client.level.getOverworldClockTime();
-			remoteFrozen = false;
-			remoteLastGameTime = client.level.getGameTime();
-			return;
-		}
 		MinecraftServer server = client.getSingleplayerServer();
 		if (server == null || clock == null) {
 			return;
@@ -152,7 +139,7 @@ public final class ImaginationWorldControls {
 				SurvivalCreativityMod.LOGGER.warn("Failed to restore imagination world controls", e);
 			}
 		}
-		if (client.level != null && (weatherOverrideActive || remoteOverrideActive)) {
+		if (client.level != null && weatherOverrideActive) {
 			client.level.setRainLevel(savedRainLevel);
 			client.level.setThunderLevel(savedThunderLevel);
 		}
@@ -160,13 +147,15 @@ public final class ImaginationWorldControls {
 		reset();
 	}
 
+	/** The edited world is gone, so there is nothing to put back. */
+	public void forgetSession() {
+		reset();
+	}
+
 	private void reset() {
 		singleplayerClockSnapshot = null;
 		singleplayerWeatherSnapshot = null;
 		singleplayerFireSpreadSnapshot = null;
-		remoteOverrideActive = false;
-		remoteFrozen = false;
-		remoteLastGameTime = -1L;
 		weatherOverrideActive = false;
 		fireSpreadDisabled = false;
 		suppressedEntities.clear();
@@ -183,14 +172,6 @@ public final class ImaginationWorldControls {
 	}
 
 	public void toggleFreeze(Minecraft client) {
-		if (ImaginationManager.INSTANCE.isRemoteEditing()) {
-			remoteFrozen = !remoteFrozen;
-			invalidateSky(client);
-			notify(client, remoteFrozen
-				? "message.survivalcreativitymod.time_frozen"
-				: "message.survivalcreativitymod.time_unfrozen");
-			return;
-		}
 		MinecraftServer server = client.getSingleplayerServer();
 		Holder<WorldClock> clock = overworldClock(client);
 		if (server == null || clock == null) {
@@ -260,13 +241,6 @@ public final class ImaginationWorldControls {
 	// —— Fire ——
 
 	public void toggleFireSpread(Minecraft client) {
-		if (ImaginationManager.INSTANCE.isRemoteEditing()) {
-			fireSpreadDisabled = !fireSpreadDisabled;
-			notify(client, fireSpreadDisabled
-				? "message.survivalcreativitymod.fire_spread_off"
-				: "message.survivalcreativitymod.fire_spread_on");
-			return;
-		}
 		MinecraftServer server = client.getSingleplayerServer();
 		if (server == null) {
 			return;
@@ -293,40 +267,7 @@ public final class ImaginationWorldControls {
 		return fireSpreadDisabled && ImaginationManager.INSTANCE.isEditing();
 	}
 
-	public boolean isRemoteOverrideActive() {
-		return remoteOverrideActive && ImaginationManager.INSTANCE.isRemoteEditing();
-	}
-
-	public long getRemoteTotalTicks() {
-		return remoteTotalTicks;
-	}
-
-	/** @return true if default tick handling should be skipped */
-	public boolean tickRemoteOverride(long gameTime) {
-		if (!isRemoteOverrideActive()) {
-			remoteLastGameTime = gameTime;
-			return false;
-		}
-		if (remoteLastGameTime < 0L) {
-			remoteLastGameTime = gameTime;
-			return true;
-		}
-		long delta = gameTime - remoteLastGameTime;
-		remoteLastGameTime = gameTime;
-		if (!remoteFrozen && delta > 0L) {
-			remoteTotalTicks += delta;
-			invalidateSky(Minecraft.getInstance());
-		}
-		return true;
-	}
-
 	private void applyTime(Minecraft client, int markerTicks, String messageKey) {
-		if (ImaginationManager.INSTANCE.isRemoteEditing()) {
-			remoteTotalTicks = advanceToMarker(remoteTotalTicks, markerTicks);
-			invalidateSky(client);
-			notify(client, messageKey);
-			return;
-		}
 		MinecraftServer server = client.getSingleplayerServer();
 		Holder<WorldClock> clock = overworldClock(client);
 		if (server == null || clock == null) {
@@ -347,14 +288,6 @@ public final class ImaginationWorldControls {
 
 	private void applyWeather(Minecraft client, boolean raining, boolean thundering, String messageKey) {
 		weatherOverrideActive = true;
-		if (ImaginationManager.INSTANCE.isRemoteEditing()) {
-			if (client.level != null) {
-				client.level.setRainLevel(raining ? 1.0F : 0.0F);
-				client.level.setThunderLevel(thundering ? 1.0F : 0.0F);
-			}
-			notify(client, messageKey);
-			return;
-		}
 		MinecraftServer server = client.getSingleplayerServer();
 		if (server == null) {
 			return;
@@ -434,12 +367,6 @@ public final class ImaginationWorldControls {
 		WorldSnapshot snapshot = ImaginationManager.INSTANCE.sessionSnapshot();
 		if (bounds == null || snapshot == null) {
 			return 0;
-		}
-		if (ImaginationManager.INSTANCE.isRemoteEditing()) {
-			if (!(client.level instanceof ClientLevel level)) {
-				return 0;
-			}
-			return extinguishInLevel(level, snapshot);
 		}
 		MinecraftServer server = client.getSingleplayerServer();
 		UUIDHolder uuid = new UUIDHolder(client.player != null ? client.player.getUUID() : null);
@@ -533,15 +460,6 @@ public final class ImaginationWorldControls {
 	private static boolean isClockPaused(net.minecraft.world.clock.ServerClockManager manager, Holder<WorldClock> clock) {
 		ClockState state = manager.packState().clocks().get(clock);
 		return state != null && state.paused();
-	}
-
-	private static long advanceToMarker(long totalTicks, int markerTicks) {
-		long phase = totalTicks % OVERWORLD_PERIOD;
-		long duration = markerTicks - phase;
-		if (duration <= 0L) {
-			duration += OVERWORLD_PERIOD;
-		}
-		return totalTicks + duration;
 	}
 
 	private static @Nullable Holder<WorldClock> overworldClock(Minecraft client) {

@@ -37,6 +37,7 @@ public class ImaginationListScreen extends Screen {
 	private static final int RESET_WIDTH = 80;
 	private static final int SLIDER_WIDTH = 180;
 	private static final int CONTROL_ROW = 24;
+	private static final int PREFABS_WIDTH = 90;
 	private static final int SLICE_COLUMN = 40 + ARROW_SIZE + SLICE_FIELD_WIDTH + ARROW_SIZE + 8;
 	/** Space below the control rows: gap, three slice rows, gap, Done button area. */
 	private static final int BELOW_CONTROL_ROWS = 2 + 3 * 20 + 6 + 28;
@@ -144,6 +145,16 @@ public class ImaginationListScreen extends Screen {
 		addSliceFields();
 		addRenderableWidget(Button.builder(Component.translatable("gui.done"), button -> onClose())
 			.bounds(width / 2 - 50, height - 28, 100, 20).build());
+		addRenderableWidget(new IconButton(
+			width - LEFT - PREFABS_WIDTH,
+			height - 28,
+			PREFABS_WIDTH,
+			20,
+			IconButton.BLUEPRINT,
+			Component.translatable("screen.survivalcreativitymod.prefabs_btn"),
+			Component.translatable("screen.survivalcreativitymod.prefabs_btn_tooltip"),
+			button -> minecraft.gui.setScreen(PrefabListScreen.manage(this))
+		));
 	}
 
 	private int toggleWidth() {

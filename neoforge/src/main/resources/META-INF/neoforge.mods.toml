@@ -12,6 +12,9 @@ authors="Ortero"
 [[mixins]]
 config="survivalcreativitymod.common.mixins.json"
 
+[[mixins]]
+config="survivalcreativitymod.neoforge.mixins.json"
+
 [[dependencies.survivalcreativitymod]]
 modId="neoforge"
 type="required"

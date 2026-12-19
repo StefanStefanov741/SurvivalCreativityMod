@@ -13,12 +13,15 @@ import net.minecraft.world.entity.player.Player;
 
 import ortero.survivalcreativity.com.client.imagination.ImaginationManager;
 import ortero.survivalcreativity.com.client.imagination.ImaginationWorldControls;
+import ortero.survivalcreativity.com.client.sandbox.Sandbox;
 
 @Mixin(Entity.class)
 public abstract class EntityMixin {
 	@Inject(method = "hurtClient", at = @At("HEAD"), cancellable = true)
 	private void survivalcreativity$noDamageWhileImagining(DamageSource source, CallbackInfoReturnable<Boolean> cir) {
-		if ((Object) this instanceof LocalPlayer && ImaginationManager.INSTANCE.isEditing()) {
+		if ((Object) this instanceof LocalPlayer
+			&& ImaginationManager.INSTANCE.isEditing()
+			&& !Sandbox.INSTANCE.isBackground()) {
 			cir.setReturnValue(false);
 		}
 	}

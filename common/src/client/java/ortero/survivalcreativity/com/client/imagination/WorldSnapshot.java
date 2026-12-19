@@ -102,40 +102,6 @@ public final class WorldSnapshot {
 		return blockEntities.get(pos.asLong());
 	}
 
-	/** Paste this snapshot into a client level (used when reapplying blocks locally). */
-	public void pasteInto(net.minecraft.client.multiplayer.ClientLevel level) {
-		HolderLookup.Provider registries = level.registryAccess();
-		for (Map.Entry<Long, BlockState> entry : blocks.entrySet()) {
-			BlockState state = entry.getValue();
-			if (state.isAir()) {
-				continue;
-			}
-			BlockPos pos = BlockPos.of(entry.getKey());
-			level.setBlock(pos, state, 3);
-			CompoundTag beTag = blockEntities.get(entry.getKey());
-			if (beTag != null) {
-				BlockEntity be = level.getBlockEntity(pos);
-				if (be != null) {
-					try {
-						var input = TagValueInput.create(ProblemReporter.DISCARDING, registries, beTag);
-						be.loadWithComponents(input);
-						be.setChanged();
-					} catch (Exception e) {
-						SurvivalCreativityMod.LOGGER.warn("Failed to paste block entity at {}", pos, e);
-					}
-				}
-			}
-		}
-		for (Map.Entry<UUID, CompoundTag> entry : entities.entrySet()) {
-			Entity entity = EntityNbt.load(level, entry.getValue());
-			if (entity == null) {
-				continue;
-			}
-			entity.setUUID(entry.getKey());
-			ClientEntitySpawner.add(level, entity);
-		}
-	}
-
 	public static WorldSnapshot capture(Level level, Vec3 center, int radius, @Nullable UUID excludePlayer) {
 		BlockPos origin = BlockPos.containing(center);
 		WorldSnapshot snapshot = new WorldSnapshot(origin, radius);
@@ -330,28 +296,15 @@ public final class WorldSnapshot {
 			entity.setUUID(uuid);
 			if (level instanceof ServerLevel serverLevel) {
 				serverLevel.addFreshEntity(entity);
-			} else if (level instanceof net.minecraft.client.multiplayer.ClientLevel clientLevel) {
-				ClientEntitySpawner.add(clientLevel, entity);
 			}
 		}
 	}
 
 	/**
-	 * Multiplayer exit: revert only locally edited blocks and drop client-only entities.
-	 * Never wipe server-synced entities (leashes, mobs, etc.).
+	 * Makes the client show the restored blocks right away. The server's own updates often leave
+	 * the local chunk mesh showing old blocks until the player interacts.
 	 */
-	public void restoreRemoteClient(
-		net.minecraft.client.multiplayer.ClientLevel level,
-		java.util.Set<BlockPos> dirtyBlocks
-	) {
-		restoreRemoteClient(level, dirtyBlocks, true);
-	}
-
-	public void restoreRemoteClient(
-		net.minecraft.client.multiplayer.ClientLevel level,
-		java.util.Set<BlockPos> dirtyBlocks,
-		boolean discardClientOnlyEntities
-	) {
+	public void refreshClient(net.minecraft.client.multiplayer.ClientLevel level, java.util.Set<BlockPos> dirtyBlocks) {
 		if (level == null) {
 			return;
 		}
@@ -387,18 +340,6 @@ public final class WorldSnapshot {
 				}
 			} else if (level.getBlockEntity(pos) != null && original.getBlock() != before.getBlock()) {
 				level.removeBlockEntity(pos);
-			}
-		}
-
-		if (!discardClientOnlyEntities) {
-			return;
-		}
-		for (Entity entity : List.copyOf(level.getEntities(null, bounds()))) {
-			if (entity instanceof Player) {
-				continue;
-			}
-			if (entity.getId() < 0 || !entities.containsKey(entity.getUUID())) {
-				entity.discard();
 			}
 		}
 	}
@@ -449,8 +390,6 @@ public final class WorldSnapshot {
 			entity.setUUID(change.uuid());
 			if (level instanceof ServerLevel serverLevel) {
 				serverLevel.addFreshEntity(entity);
-			} else if (level instanceof net.minecraft.client.multiplayer.ClientLevel clientLevel) {
-				ClientEntitySpawner.add(clientLevel, entity);
 			}
 		}
 	}

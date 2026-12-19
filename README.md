@@ -12,6 +12,9 @@ Defaults (changeable under **Options → Controls → Survival Creativity**):
 | **K** | Save current imagination and return to survival |
 | **H** | Open saved imaginations — **click one to load its hologram** |
 | **U** | Hide active hologram preview |
+| **B** | Prefab builder only: summon a bedrock block in front of you |
+
+In the prefab builder, **K** saves the prefab and **U** discards the build (with a confirmation).
 
 ## How it works
 
@@ -20,7 +23,21 @@ Defaults (changeable under **Options → Controls → Survival Creativity**):
 3. Press **H** and **click an imagination** — hologram appears in survival.
 4. Place real blocks to clear hologram pieces. Press **U** to hide.
 
-Imaginations are stored under `survivalcreativitymod/imaginations/<world>/` in your game directory.
+### On servers
+
+On someone else's server, imagination opens a **private copy** of the area around you. It runs entirely on your computer as a real world, so everything works in it: item frames, armor stands, paintings, redstone, water, mobs, commands. Nothing you do there reaches the server.
+
+Meanwhile you stay connected: your body stands where you left it, others can see and hit it, and chat keeps working. If you die, change dimension or get disconnected, the private world closes and unsaved work is kept.
+
+- The copy is a snapshot. Changes others make while you're inside show up when you return, and beyond the chunks you had loaded there is only void.
+- Chat and message commands go to the real server; other commands apply to the private world.
+- Blocks, items and biomes that only exist in the server's own datapacks may be missing in the copy.
+
+## Prefabs
+
+Press **H** → **Prefabs** to manage reusable builds. **New Prefab → Start from Scratch** takes you to a private sky world: a 3×3 bedrock platform, creative mode, and nothing you do there touches your real world. It is a full world of its own, also while connected to a server, so item frames, armor stands, paintings and redstone all work and are saved with the prefab (mobs aren't). Your body stays in place on the server (in singleplayer the world is paused). The green figure marks where you'll stand when you place the prefab later. Prefabs can be edited, copied (**Start from Existing Prefab**) and deleted from the same menu. Each one shows a small picture of the build, and **Blocks** lists everything needed to build it, including item frames, paintings and armor stands.
+
+Imaginations are stored under `survivalcreativitymod/imaginations/<world>/` in your game directory; prefabs under `survivalcreativitymod/prefabs/` (shared across all worlds). Each prefab is one self-contained file.
 
 ## Setup
 

@@ -21,6 +21,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.LevelResource;
 
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
+import ortero.survivalcreativity.com.client.sandbox.Sandbox;
 
 public final class ImaginationStorage {
 	private ImaginationStorage() {
@@ -35,6 +36,11 @@ public final class ImaginationStorage {
 	 * Singleplayer uses the save folder name; multiplayer uses the server address.
 	 */
 	public static String worldKey(Minecraft client) {
+		// Also right while inside a private world, which has no identity of its own.
+		return Sandbox.INSTANCE.inReal(() -> currentWorldKey(client));
+	}
+
+	private static String currentWorldKey(Minecraft client) {
 		MinecraftServer integrated = client.getSingleplayerServer();
 		if (integrated != null) {
 			Path worldRoot = integrated.getWorldPath(LevelResource.ROOT);
@@ -53,6 +59,10 @@ public final class ImaginationStorage {
 
 	/** Human-readable label shown in the imaginations menu. */
 	public static String worldLabel(Minecraft client) {
+		return Sandbox.INSTANCE.inReal(() -> currentWorldLabel(client));
+	}
+
+	private static String currentWorldLabel(Minecraft client) {
 		MinecraftServer integrated = client.getSingleplayerServer();
 		if (integrated != null) {
 			return integrated.getWorldData().getLevelName();

@@ -8,6 +8,7 @@ import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.registries.datamaps.DataMapsUpdatedEvent;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
@@ -15,10 +16,13 @@ import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.network.chat.Component;
 
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
+import ortero.survivalcreativity.com.client.KeyActions;
 import ortero.survivalcreativity.com.client.gui.ImaginationControlsScreen;
 import ortero.survivalcreativity.com.client.imagination.ImaginationInteractions;
 import ortero.survivalcreativity.com.client.imagination.ImaginationManager;
 import ortero.survivalcreativity.com.client.imagination.ImaginationShare;
+import ortero.survivalcreativity.com.client.sandbox.Sandbox;
+
 public final class ClientEvents {
 	private ClientEvents() {
 	}
@@ -41,18 +45,22 @@ public final class ClientEvents {
 			}
 
 			while (ModKeybindsNeoForge.TOGGLE_EDIT.consumeClick()) {
-				ImaginationManager.INSTANCE.toggleEdit(client);
+				KeyActions.toggleEdit(client);
 			}
 			while (ModKeybindsNeoForge.SAVE.consumeClick()) {
-				ImaginationManager.INSTANCE.requestSave(client);
+				KeyActions.save(client);
 			}
 			while (ModKeybindsNeoForge.OPEN_MENU.consumeClick()) {
-				ImaginationManager.INSTANCE.openMenu(client);
+				KeyActions.openMenu(client);
 			}
 			while (ModKeybindsNeoForge.HIDE_PREVIEW.consumeClick()) {
-				ImaginationManager.INSTANCE.clearPreview(client, true);
+				KeyActions.hidePreview(client);
+			}
+			while (ModKeybindsNeoForge.SUMMON_BEDROCK.consumeClick()) {
+				KeyActions.summonBedrock(client);
 			}
 
+			KeyActions.tick(client);
 			ImaginationManager.INSTANCE.tick(client);
 			ImaginationShare.tick(client);
 			ImaginationInteractions.PendingPreviewPlace.tick(client);
@@ -86,8 +94,20 @@ public final class ClientEvents {
 
 		@SubscribeEvent
 		public static void onPlayerConnect(ClientPlayerNetworkEvent.LoggingIn event) {
+			if (Sandbox.INSTANCE.owns(event.getConnection())) {
+				// Only entering a private world; the real connection was there all along.
+				return;
+			}
 			Minecraft client = Minecraft.getInstance();
 			client.execute(() -> ImaginationManager.INSTANCE.applyPendingRecovery(client));
+		}
+
+		/** Private servers never send these (their data is in place already), so it's the real one's. */
+		@SubscribeEvent
+		public static void onDataMapsUpdated(DataMapsUpdatedEvent event) {
+			if (event.getCause().isClient()) {
+				Sandbox.INSTANCE.onRealLoaderDataChanged(event.getRegistry());
+			}
 		}
 	}
 }
