@@ -1,8 +1,12 @@
 package ortero.survivalcreativity.com.client.gui;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 import org.jetbrains.annotations.Nullable;
@@ -11,8 +15,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
 import ortero.survivalcreativity.com.client.imagination.ImaginationManager;
@@ -25,8 +31,10 @@ import ortero.survivalcreativity.com.client.render.PrefabThumbnails;
 
 /**
  * The player's prefabs. In {@link Mode#MANAGE} clicking one places it in the world, each can be
- * edited or deleted, and new prefabs are started from here; in {@link Mode#PICK} clicking a row
- * (a prefab, or a hologram in the form of one) chooses it as the starting point for a new prefab.
+ * edited or deleted, and new prefabs are started from here. It also opens the folder the prefabs
+ * are kept in, to share them, and follows what happens in there. In {@link Mode#PICK} clicking a
+ * row (a prefab, or a hologram in the form of one) chooses it as the starting point for a new
+ * prefab.
  */
 public class PrefabListScreen extends Screen {
 	public enum Mode {
@@ -47,13 +55,20 @@ public class PrefabListScreen extends Screen {
 	private static final int INFO_MIN_WIDTH = 110;
 	private static final int PICK_ROW_WIDTH = 300;
 	private static final int BOTTOM_AREA = 36;
+	private static final int BOTTOM_BUTTON_WIDTH = 92;
+	private static final int FOLDER_CHECK_TICKS = 20;
+	private static final SystemToast.SystemToastId TOAST = new SystemToast.SystemToastId();
 	private static final int DETAILS_COLOR = 0xFFD0D8E0;
 
 	private final Mode mode;
 	private final @Nullable Screen parent;
 	private final Consumer<Prefab> onClick;
 	private final Component hint;
-	private List<Prefab> prefabs;
+	private final List<Prefab> prefabs;
+	/** What {@link #prefabs} was read from; only in {@link Mode#MANAGE}. */
+	private PrefabStorage.@Nullable Folder folder;
+	private int ticksSinceFolderCheck;
+	private boolean windowWasActive = true;
 	private int scroll;
 	private int visibleRows;
 	private int rowLeft;
@@ -71,8 +86,11 @@ public class PrefabListScreen extends Screen {
 
 	public static PrefabListScreen manage(@Nullable Screen parent) {
 		Minecraft client = Minecraft.getInstance();
-		return new PrefabListScreen(Mode.MANAGE, "prefab_list", parent, PrefabStorage.loadAll(client),
+		PrefabStorage.Folder folder = PrefabStorage.read(client, null);
+		PrefabListScreen screen = new PrefabListScreen(Mode.MANAGE, "prefab_list", parent, folder.prefabs(),
 			prefab -> PrefabPlacement.INSTANCE.start(client, prefab));
+		screen.folder = folder;
+		return screen;
 	}
 
 	public static PrefabListScreen pick(Screen parent, Consumer<Prefab> onPick) {
@@ -138,16 +156,24 @@ public class PrefabListScreen extends Screen {
 
 		int bottomY = height - 28;
 		if (mode == Mode.MANAGE) {
+			int buttonX = width / 2 - 154;
+			addRenderableWidget(IconButton.withoutLabel(buttonX, bottomY, 20, IconButton.FOLDER,
+				Component.translatable("screen.survivalcreativitymod.prefab_folder"),
+				Component.translatable("screen.survivalcreativitymod.prefab_folder_tooltip"),
+				b -> openFolder()));
+			buttonX += 24;
 			addRenderableWidget(Button.builder(Component.translatable("screen.survivalcreativitymod.prefab_new"),
 					b -> minecraft.gui.setScreen(new NewPrefabScreen(this)))
-				.bounds(width / 2 - 154, bottomY, 100, 20)
+				.bounds(buttonX, bottomY, BOTTOM_BUTTON_WIDTH, 20)
 				.build());
+			buttonX += BOTTOM_BUTTON_WIDTH + 4;
 			addRenderableWidget(Button.builder(Component.translatable("screen.survivalcreativitymod.prefab_holograms"),
 					b -> backToHolograms())
-				.bounds(width / 2 - 50, bottomY, 100, 20)
+				.bounds(buttonX, bottomY, BOTTOM_BUTTON_WIDTH, 20)
 				.build());
+			buttonX += BOTTOM_BUTTON_WIDTH + 4;
 			addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> minecraft.gui.setScreen(null))
-				.bounds(width / 2 + 54, bottomY, 100, 20)
+				.bounds(buttonX, bottomY, BOTTOM_BUTTON_WIDTH, 20)
 				.build());
 		} else {
 			addRenderableWidget(Button.builder(Component.translatable("gui.back"), b -> onClose())
@@ -174,6 +200,101 @@ public class PrefabListScreen extends Screen {
 		return super.mouseScrolled(x, y, scrollX, scrollY);
 	}
 
+	// —— The folder ——
+
+	private void openFolder() {
+		try {
+			PrefabStorage.openFolder(minecraft);
+		} catch (IOException e) {
+			SurvivalCreativityMod.LOGGER.error("Failed to open the prefabs folder", e);
+			toast(Component.translatable("screen.survivalcreativitymod.prefab_folder_failed"), null);
+		}
+	}
+
+	/** Shows what was done in the folder: at once when coming back from it, or within a second. */
+	@Override
+	public void tick() {
+		super.tick();
+		boolean windowActive = minecraft.isWindowActive();
+		boolean cameBack = windowActive && !windowWasActive;
+		windowWasActive = windowActive;
+		if (folder != null && (cameBack || ++ticksSinceFolderCheck >= FOLDER_CHECK_TICKS)) {
+			ticksSinceFolderCheck = 0;
+			if (PrefabStorage.hasChanged(minecraft, folder)) {
+				reload();
+			}
+		}
+	}
+
+	/** Files that are new come first, where they are seen, until the list is opened again. */
+	private void reload() {
+		Map<Path, Integer> order = new HashMap<>();
+		prefabs.forEach(prefab -> order.put(prefab.file(), order.size()));
+		folder = PrefabStorage.read(minecraft, folder);
+		List<Prefab> added = new ArrayList<>();
+		List<Prefab> others = new ArrayList<>();
+		for (Prefab prefab : folder.prefabs()) {
+			(order.containsKey(prefab.file()) ? others : added).add(prefab);
+		}
+		others.sort(Comparator.comparing(prefab -> order.get(prefab.file())));
+		prefabs.clear();
+		prefabs.addAll(added);
+		prefabs.addAll(others);
+		if (!added.isEmpty()) {
+			scroll = 0;
+		}
+		rebuildWidgets();
+	}
+
+	/** Prefab files dragged onto the window are added to the folder. */
+	@Override
+	public void onFilesDrop(List<Path> files) {
+		if (folder == null) {
+			return;
+		}
+		List<String> failed = new ArrayList<>();
+		for (Path file : files) {
+			try {
+				PrefabStorage.add(minecraft, file);
+			} catch (IOException e) {
+				SurvivalCreativityMod.LOGGER.error("Failed to add prefab {}", file, e);
+				failed.add(String.valueOf(file.getFileName()));
+			}
+		}
+		if (!failed.isEmpty()) {
+			toast(Component.translatable("screen.survivalcreativitymod.prefab_add_failed"), Component.literal(String.join(", ", failed)));
+		}
+		reload();
+	}
+
+	private void toast(Component title, @Nullable Component message) {
+		SystemToast.addOrUpdate(minecraft.gui.toastManager(), TOAST, title, message);
+	}
+
+	/** Which part of the list is shown, and whether the folder has files that can't be read. */
+	private Component status() {
+		MutableComponent status = Component.empty();
+		if (prefabs.size() > visibleRows) {
+			status.append(Component.translatable("screen.survivalcreativitymod.prefab_list_range",
+				scroll + 1, Math.min(prefabs.size(), scroll + visibleRows), prefabs.size()));
+		}
+		List<String> unreadable = folder == null ? List.of() : folder.unreadable();
+		if (!unreadable.isEmpty()) {
+			if (prefabs.size() > visibleRows) {
+				status.append("  ");
+			}
+			status.append((unreadable.size() == 1
+				? Component.translatable("screen.survivalcreativitymod.prefab_list_unreadable", shorten(font, unreadable.getFirst(), 120))
+				: Component.translatable("screen.survivalcreativitymod.prefab_list_unreadable_many", unreadable.size()))
+				.withColor(0xFFFFB060));
+		}
+		return status;
+	}
+
+	private static String shorten(Font font, String text, int room) {
+		return font.width(text) <= room ? text : font.plainSubstrByWidth(text, Math.max(0, room - font.width("…"))) + "…";
+	}
+
 	private void confirmDelete(Prefab prefab) {
 		minecraft.gui.setScreen(new PrefabConfirmScreen(
 			Component.translatable("screen.survivalcreativitymod.prefab_delete_title", prefab.name()),
@@ -183,7 +304,7 @@ public class PrefabListScreen extends Screen {
 			true,
 			() -> {
 				try {
-					PrefabStorage.delete(minecraft, prefab.id());
+					PrefabStorage.delete(prefab);
 					prefabs.removeIf(entry -> entry.id().equals(prefab.id()));
 					if (minecraft.player != null) {
 						minecraft.player.sendOverlayMessage(
@@ -217,11 +338,7 @@ public class PrefabListScreen extends Screen {
 		ScreenClip.run(graphics, width, height, () -> super.extractRenderState(graphics));
 		graphics.centeredText(font, title, width / 2, 8, 0xFFFFFFFF);
 		graphics.centeredText(font, hint, width / 2, 22, 0xFFA0A0A0);
-		if (prefabs.size() > visibleRows) {
-			graphics.centeredText(font, Component.translatable("screen.survivalcreativitymod.prefab_list_range",
-					scroll + 1, Math.min(prefabs.size(), scroll + visibleRows), prefabs.size()),
-				width / 2, 34, 0xFF808080);
-		}
+		graphics.centeredText(font, status(), width / 2, 34, 0xFF808080);
 
 		if (prefabs.isEmpty()) {
 			graphics.centeredText(font, Component.translatable("screen.survivalcreativitymod.prefab_list_empty"),
@@ -237,12 +354,8 @@ public class PrefabListScreen extends Screen {
 		Font font = Minecraft.getInstance().font;
 		int textX = x + PANEL_HEIGHT + 4;
 		int room = x + width - 6 - textX;
-		String name = prefab.name();
-		if (font.width(name) > room) {
-			name = font.plainSubstrByWidth(name, Math.max(0, room - font.width("…"))) + "…";
-		}
 		int[] size = prefab.size();
-		graphics.text(font, name, textX, y + 7, 0xFFFFFFFF);
+		graphics.text(font, shorten(font, prefab.name(), room), textX, y + 7, 0xFFFFFFFF);
 		graphics.text(font, Component.translatable(
 			prefab.blockCount() == 1
 				? "screen.survivalcreativitymod.prefab_row_block"

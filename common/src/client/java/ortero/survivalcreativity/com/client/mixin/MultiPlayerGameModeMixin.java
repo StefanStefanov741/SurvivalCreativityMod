@@ -5,6 +5,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -13,9 +15,16 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.phys.BlockHitResult;
 
 import ortero.survivalcreativity.com.client.imagination.ImaginationManager;
+import ortero.survivalcreativity.com.client.sandbox.Sandbox;
 
 @Mixin(MultiPlayerGameMode.class)
 public abstract class MultiPlayerGameModeMixin {
+	/** Only asked by the HUD, for whether to show health and the like. */
+	@ModifyReturnValue(method = "canHurtPlayer", at = @At("RETURN"))
+	private boolean survivalcreativity$showRealCondition(boolean original) {
+		return original || Sandbox.INSTANCE.bodyAtRisk() != null;
+	}
+
 	@Inject(method = "destroyBlock", at = @At("RETURN"))
 	private void survivalcreativity$recordPlayerBreak(BlockPos pos, CallbackInfoReturnable<Boolean> cir) {
 		if (cir.getReturnValueZ()) {

@@ -18,6 +18,7 @@ import net.minecraft.client.multiplayer.ClientHandshakePacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.LevelLoadTracker;
+import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.ClientInput;
 import net.minecraft.client.player.KeyboardInput;
 import net.minecraft.client.player.LocalPlayer;
@@ -160,6 +161,28 @@ public final class Sandbox {
 	/** Inside, with a singleplayer world waiting outside (nobody else could notice us). */
 	public boolean isRealWorldFrozen() {
 		return freezeRealServer;
+	}
+
+	/** The player's body in the real world, if it stands there with that world going on around it. */
+	private @Nullable LocalPlayer bodyLeftBehind() {
+		if (!foregroundSandbox || freezeRealServer) {
+			return null;
+		}
+		return currentSandbox ? real.player() : Minecraft.getInstance().player;
+	}
+
+	public boolean isBodyLeftBehind(LocalPlayer player) {
+		return Minecraft.getInstance().isSameThread() && player == bodyLeftBehind();
+	}
+
+	/**
+	 * The player's body in the real world if it can come to harm while they're in the private one:
+	 * its health is the one that matters, and is shown instead of the private world's.
+	 */
+	public @Nullable LocalPlayer bodyAtRisk() {
+		LocalPlayer body = bodyLeftBehind();
+		MultiPlayerGameMode gameMode = currentSandbox ? real.gameMode() : Minecraft.getInstance().gameMode;
+		return body != null && gameMode != null && gameMode.getPlayerMode().isSurvival() ? body : null;
 	}
 
 	/** For loading screens: what opening the private world means for the real one. Null when not opening one. */

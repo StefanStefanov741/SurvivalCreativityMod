@@ -1,5 +1,6 @@
 package ortero.survivalcreativity.com.client.prefab;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -18,6 +19,8 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.block.state.BlockState;
 
 import ortero.survivalcreativity.com.client.imagination.ImaginedEntities;
@@ -30,8 +33,8 @@ import ortero.survivalcreativity.com.client.imagination.ImaginedEntities;
  * placed later, the player's own position takes the anchor's place.
  *
  * <p>The saved form is complete in itself: it names no world, server or player, so a file can
- * be handed to someone else as it is. Whoever adds it to their own prefabs should give it a
- * new {@link #id()} (files are stored by it) and a name they don't use yet.
+ * be handed to someone else as it is. {@link PrefabStorage} sorts out names and ids that are
+ * already in use there.
  */
 public final class Prefab {
 	/** 1: blocks only. 2: adds "entities" (item frames, paintings, armor stands, …). */
@@ -39,11 +42,20 @@ public final class Prefab {
 	/** Direction the anchor (green hologram) faces: toward the build. */
 	public static final String ANCHOR_FACING = "south";
 
+	static final String UNTITLED = "Untitled Prefab";
+	/**
+	 * Blocks further from the anchor than this can't come from the sky world, however it was
+	 * left. Keeps a broken file from stretching over the whole world.
+	 */
+	private static final int MAX_DISTANCE = 4096;
+
 	private final UUID id;
-	private String name;
+	private final String name;
 	private final long createdAt;
 	private long modifiedAt;
 	private final Contents contents;
+	/** Where it is saved. Null for one that isn't (yet). */
+	private final @Nullable Path file;
 
 	/**
 	 * What was built: blocks, and decorative entities as saved data. All positions are
@@ -93,11 +105,16 @@ public final class Prefab {
 	}
 
 	public Prefab(UUID id, String name, long createdAt, long modifiedAt, Contents contents) {
+		this(id, name, createdAt, modifiedAt, contents, null);
+	}
+
+	private Prefab(UUID id, String name, long createdAt, long modifiedAt, Contents contents, @Nullable Path file) {
 		this.id = id;
 		this.name = name;
 		this.createdAt = createdAt;
 		this.modifiedAt = modifiedAt;
 		this.contents = contents;
+		this.file = file;
 	}
 
 	public static Prefab create(String name, Contents contents) {
@@ -105,9 +122,18 @@ public final class Prefab {
 		return new Prefab(UUID.randomUUID(), name, now, now, contents);
 	}
 
-	/** Same identity (id, name, creation time), new contents — used when overwriting an edit. */
+	/** Same identity (id, name, creation time, file), new contents — used when overwriting an edit. */
 	public Prefab withContents(Contents newContents) {
-		return new Prefab(id, name, createdAt, System.currentTimeMillis(), newContents);
+		return new Prefab(id, name, createdAt, System.currentTimeMillis(), newContents, file);
+	}
+
+	/** The same prefab as it goes by among the player's own. */
+	Prefab storedAs(UUID newId, String newName, Path newFile) {
+		return new Prefab(newId, newName, createdAt, modifiedAt, contents, newFile);
+	}
+
+	public @Nullable Path file() {
+		return file;
 	}
 
 	public UUID id() {
@@ -116,10 +142,6 @@ public final class Prefab {
 
 	public String name() {
 		return name;
-	}
-
-	public void setName(String name) {
-		this.name = name;
 	}
 
 	public long createdAt() {
@@ -222,14 +244,23 @@ public final class Prefab {
 		return tag;
 	}
 
+	/** @throws IllegalArgumentException if it isn't a prefab, or one this version can't use */
 	public static Prefab load(CompoundTag tag) {
+		// Structures and many other things are kept in files of the same kind.
+		if (!tag.contains("anchorFacing") || !tag.contains("palette") || !tag.contains("blocks")) {
+			throw new IllegalArgumentException("Not a prefab");
+		}
+		int version = tag.getIntOr("version", 1);
+		if (version > FORMAT_VERSION) {
+			throw new IllegalArgumentException("Made with a newer version of the mod (format " + version + ")");
+		}
 		UUID id;
 		try {
 			id = UUID.fromString(tag.getStringOr("id", ""));
 		} catch (IllegalArgumentException e) {
 			id = UUID.randomUUID();
 		}
-		String name = tag.getStringOr("name", "Untitled Prefab");
+		String name = tag.getStringOr("name", UNTITLED);
 		long createdAt = tag.getLongOr("createdAt", System.currentTimeMillis());
 		long modifiedAt = tag.getLongOr("modifiedAt", createdAt);
 
@@ -256,14 +287,31 @@ public final class Prefab {
 				blockTag.getIntOr("y", 0),
 				blockTag.getIntOr("z", 0)
 			);
+			if (isTooFar(pos.getX()) || isTooFar(pos.getY()) || isTooFar(pos.getZ())) {
+				throw new IllegalArgumentException("Block too far away: " + pos);
+			}
 			CompoundTag be = blockTag.contains("be") ? blockTag.getCompoundOrEmpty("be") : null;
 			blocks.put(pos, new PrefabBlock(state, be));
 		}
 		List<CompoundTag> entities = new ArrayList<>();
 		ListTag entityList = tag.getListOrEmpty("entities");
 		for (int i = 0; i < entityList.size(); i++) {
-			entities.add(entityList.getCompoundOrEmpty(i).copy());
+			CompoundTag entity = entityList.getCompoundOrEmpty(i);
+			if (isBuildEntity(entity)) {
+				entities.add(entity.copy());
+			}
 		}
 		return new Prefab(id, name, createdAt, modifiedAt, new Contents(blocks, entities));
+	}
+
+	private static boolean isTooFar(int coordinate) {
+		return coordinate < -MAX_DISTANCE || coordinate > MAX_DISTANCE;
+	}
+
+	/** Only these are ever saved, so anything else was put in by hand. */
+	private static boolean isBuildEntity(CompoundTag entity) {
+		Identifier type = Identifier.tryParse(entity.getStringOr("id", ""));
+		return type != null && BuiltInRegistries.ENTITY_TYPE.getOptional(type)
+			.filter((EntityType<?> found) -> ImaginedEntities.isTrackedType(found)).isPresent();
 	}
 }

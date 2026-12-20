@@ -48,6 +48,14 @@ final class ClientContext {
 		return new ClientContext();
 	}
 
+	@Nullable LocalPlayer player() {
+		return player;
+	}
+
+	@Nullable MultiPlayerGameMode gameMode() {
+		return gameMode;
+	}
+
 	void capture(Minecraft client) {
 		MinecraftAccessor accessor = (MinecraftAccessor) client;
 		level = client.level;

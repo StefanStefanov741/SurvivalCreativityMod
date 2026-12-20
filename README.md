@@ -27,7 +27,7 @@ In the prefab builder, **K** saves the prefab and **U** discards the build (with
 
 On someone else's server, imagination opens a **private copy** of the area around you. It runs entirely on your computer as a real world, so everything works in it: item frames, armor stands, paintings, redstone, water, mobs, commands. Nothing you do there reaches the server.
 
-Meanwhile you stay connected: your body stands where you left it, others can see and hit it, and chat keeps working. If you die, change dimension or get disconnected, the private world closes and unsaved work is kept.
+Meanwhile you stay connected: your body stands where you left it, others can see and hit it, and chat keeps working. The hearts, hunger, armor and air above the hotbar are those of your real body, and you hear it when it gets hurt, so you can return in time. The same goes for the prefab builder. If you die, change dimension or get disconnected, the private world closes and unsaved work is kept.
 
 - The copy is a snapshot. Changes others make while you're inside show up when you return, and beyond the chunks you had loaded there is only void.
 - Chat and message commands go to the real server; other commands apply to the private world.
@@ -39,7 +39,11 @@ Press **H** → **Prefabs** to manage reusable builds. **New Prefab → Start fr
 
 Click a prefab to place it: its hologram appears in your world, as far from you as it was from the green figure, and follows you. Turn to another direction and the build turns with you. **Sneak + scroll** moves it up and down, **Control + scroll** further away and closer (down to right in front of you). **Right click** sets it in place, ready to fill in survival. **Right click with an empty hand** makes it follow you again (doors, chests and the like still open as usual). **K** saves it as an imagination, so it joins this world's holograms under **H**; until then it is gone once you leave the world, start imagining or show another hologram. **U** puts it away.
 
-Imaginations are stored under `survivalcreativitymod/imaginations/<world>/` in your game directory; prefabs under `survivalcreativitymod/prefabs/` (shared across all worlds). Each prefab is one self-contained file.
+Imaginations are stored under `survivalcreativitymod/imaginations/<world>/` in your game directory; prefabs under `survivalcreativitymod/prefabs/` (shared across all worlds).
+
+### Sharing prefabs
+
+Each prefab is one self-contained file, named after the prefab (`Little House.nbt`). The **folder button** at the bottom left of the prefabs menu opens the folder they are kept in. Send a file from there to a friend to share that prefab. To use one you were given, put its file into that folder, or drag it onto the prefabs menu; it shows up at the top of the list right away. Files can be renamed and copied freely: a renamed file renames the prefab, and nothing you add ever replaces a prefab you already have.
 
 ## Setup
 

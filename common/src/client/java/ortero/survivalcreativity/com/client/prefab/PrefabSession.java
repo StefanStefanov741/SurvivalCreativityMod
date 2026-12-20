@@ -153,7 +153,9 @@ public final class PrefabSession implements Sandbox.Owner {
 		server.setRescue(() -> rescued = world == null ? null : world.capture(server.overworld()));
 		if (client.player != null) {
 			client.player.sendOverlayMessage(Component.translatable(switch (kind) {
-				case NEW -> "message.survivalcreativitymod.prefab_enter_new";
+				case NEW -> Sandbox.INSTANCE.bodyAtRisk() != null
+					? "message.survivalcreativitymod.prefab_enter_new_remote"
+					: "message.survivalcreativitymod.prefab_enter_new";
 				case EDIT -> "message.survivalcreativitymod.prefab_enter_edit";
 				case COPY -> "message.survivalcreativitymod.prefab_enter_copy";
 				case HOLOGRAM -> "message.survivalcreativitymod.prefab_enter_hologram";
@@ -297,7 +299,7 @@ public final class PrefabSession implements Sandbox.Owner {
 			));
 			return;
 		}
-		Set<String> taken = PrefabStorage.takenNameKeys(client, null);
+		Set<String> taken = PrefabStorage.takenNameKeys(client);
 		String suggestion = source == null ? "" : PrefabStorage.uniqueName(kind == Kind.COPY
 			? Component.translatable("screen.survivalcreativitymod.prefab_copy_name", source.name()).getString()
 			: source.name(), taken);
@@ -332,7 +334,7 @@ public final class PrefabSession implements Sandbox.Owner {
 			return;
 		}
 		String name = rawName.trim();
-		if (name.isEmpty() || PrefabStorage.takenNameKeys(client, null).contains(PrefabStorage.nameKey(name))) {
+		if (name.isEmpty() || PrefabStorage.takenNameKeys(client).contains(PrefabStorage.nameKey(name))) {
 			// The save screen validates first; this only guards against a race with another save.
 			requestSave(client);
 			return;
@@ -427,7 +429,7 @@ public final class PrefabSession implements Sandbox.Owner {
 			String stamp = java.time.LocalDateTime.now()
 				.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
 			String base = (source != null ? source.name() : "Untitled Prefab") + " (unsaved " + stamp + ")";
-			String name = PrefabStorage.uniqueName(base, PrefabStorage.takenNameKeys(client, null));
+			String name = PrefabStorage.uniqueName(base, PrefabStorage.takenNameKeys(client));
 			PrefabStorage.save(client, Prefab.create(name, contents));
 			SurvivalCreativityMod.LOGGER.info("Kept interrupted prefab build as \"{}\"", name);
 			return name;
