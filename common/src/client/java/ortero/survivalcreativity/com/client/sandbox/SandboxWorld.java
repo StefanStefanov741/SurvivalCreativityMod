@@ -41,4 +41,8 @@ public interface SandboxWorld {
 
 	/** Final setup on the private server's thread, before the player joins. */
 	void prepare(SandboxServer server, ServerLevel level);
+
+	/** A block changed or an entity appeared at {@code pos}. Server thread. */
+	default void onChanged(ServerLevel level, BlockPos pos) {
+	}
 }

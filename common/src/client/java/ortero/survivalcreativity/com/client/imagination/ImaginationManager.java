@@ -21,6 +21,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
@@ -33,6 +34,7 @@ import ortero.survivalcreativity.com.SurvivalCreativityMod;
 import ortero.survivalcreativity.com.client.gui.ExitImaginationScreen;
 import ortero.survivalcreativity.com.client.gui.ImaginationListScreen;
 import ortero.survivalcreativity.com.client.gui.SaveImaginationScreen;
+import ortero.survivalcreativity.com.client.prefab.PrefabPlacement;
 import ortero.survivalcreativity.com.client.prefab.PrefabSession;
 import ortero.survivalcreativity.com.client.sandbox.Sandbox;
 import ortero.survivalcreativity.com.client.sandbox.SandboxServer;
@@ -182,6 +184,7 @@ public final class ImaginationManager {
 		if (Sandbox.INSTANCE.isRunning()) {
 			return;
 		}
+		PrefabPlacement.INSTANCE.stop();
 		if (mode == ImaginationMode.PREVIEWING) {
 			clearPreview(client, false);
 		}
@@ -230,7 +233,7 @@ public final class ImaginationManager {
 				return;
 			}
 			privateCopyOwner = this;
-			server.setRescue(() -> rescued = createPrivateDiff(server.overworld()));
+			server.setRescue(() -> rescued = createEditDiff(server.overworld()));
 		}
 
 		@Override
@@ -291,6 +294,7 @@ public final class ImaginationManager {
 		if (server == null || client.player == null || client.gameMode == null) {
 			return;
 		}
+		EditTracker.INSTANCE.begin();
 		sessionDirty.clear();
 		playerTouchedBlocks.clear();
 		if (existing && session.playerEditedPositions() != null) {
@@ -411,9 +415,7 @@ public final class ImaginationManager {
 			if (serverPlayer == null) {
 				return;
 			}
-			holder[0] = privateCopy
-				? createPrivateDiff(serverPlayer.level())
-				: sessionSnapshot.createDiff(serverPlayer.level(), working.name(), working.id(), working.createdAt());
+			holder[0] = createEditDiff(serverPlayer.level());
 		});
 		Imagination diff = holder[0];
 		if (diff != null) {
@@ -422,28 +424,29 @@ public final class ImaginationManager {
 		return diff;
 	}
 
-	/**
-	 * Server thread. In a copied world machines run on what the client happened to know about
-	 * them, so their contents drift from the start. Data of an unchanged block only counts as an
-	 * edit where the player actually did something.
-	 */
-	private @Nullable Imagination createPrivateDiff(Level level) {
+	/** Server thread. What the player changed, without what the world did by itself meanwhile. */
+	private @Nullable Imagination createEditDiff(Level level) {
 		WorldSnapshot snapshot = sessionSnapshot;
 		Imagination session = working;
 		if (snapshot == null || session == null) {
 			return null;
 		}
-		Imagination diff = snapshot.createDiff(level, session.name(), session.id(), session.createdAt());
+		return onlyEdits(snapshot.createDiff(level, session.name(), session.id(), session.createdAt()), session);
+	}
+
+	private Imagination onlyEdits(Imagination diff, Imagination session) {
 		Map<BlockPos, BlockChange> edits = new LinkedHashMap<>(diff.changes());
 		edits.entrySet().removeIf(entry -> {
-			BlockChange change = entry.getValue();
 			BlockPos pos = entry.getKey();
-			return change.placement()
-				&& change.imaginedState().equals(change.originalState())
-				&& !session.changes().containsKey(pos)
-				&& !isTouchedByPlayer(pos);
+			BlockChange change = entry.getValue();
+			if (session.changes().containsKey(pos)) {
+				return false;
+			}
+			boolean onlyContents = change.placement() && change.imaginedState().equals(change.originalState());
+			return HologramCleanup.isLeafBookkeeping(change)
+				|| !EditTracker.INSTANCE.isEdited(pos) && !(onlyContents && isTouchedByPlayer(pos));
 		});
-		return new Imagination(diff.id(), diff.name(), diff.createdAt(), edits, diff.entityChanges());
+		return new Imagination(diff.id(), diff.name(), diff.createdAt(), edits, diff.entityChanges()).markOnlyEdits();
 	}
 
 	/** Includes neighbours: the other half of a double chest changes along with the clicked one. */
@@ -666,52 +669,44 @@ public final class ImaginationManager {
 			return;
 		}
 		WorldSnapshot snapshot = sessionSnapshot != null ? sessionSnapshot : quitGuardSnapshot;
-		Set<BlockPos> dirty = !sessionDirty.isEmpty()
-			? Set.copyOf(sessionDirty)
-			: quitGuardDirty;
 		if (working == null || client.level == null || snapshot == null) {
 			return;
 		}
 		try {
-			Imagination diff;
-			if (dirty != null && !dirty.isEmpty()) {
-				diff = snapshot.createDiffFromPositions(
-					client.level,
-					dirty,
-					working.name(),
-					UUID.randomUUID(),
-					System.currentTimeMillis()
-				);
-				Imagination full = snapshot.createDiff(
-					client.level,
-					working.name(),
-					diff.id(),
-					diff.createdAt()
-				);
-				if (full != null && !full.isEmpty()) {
-					diff = full;
-				}
+			ClientLevel seen = client.level;
+			Imagination[] holder = new Imagination[1];
+			MinecraftServer server = client.getSingleplayerServer();
+			ServerLevel world = server == null ? null : server.getLevel(seen.dimension());
+			if (world != null) {
+				// The client only knows what is around the player right now.
+				server.executeBlocking(() -> holder[0] =
+					snapshot.createDiff(world, working.name(), UUID.randomUUID(), System.currentTimeMillis()));
 			} else {
-				diff = snapshot.createDiff(
-					client.level,
-					working.name(),
-					UUID.randomUUID(),
-					System.currentTimeMillis()
-				);
+				holder[0] = snapshot.createDiff(seen, working.name(), UUID.randomUUID(), System.currentTimeMillis());
 			}
+			Imagination diff = holder[0];
 			if (diff == null || diff.isEmpty()) {
 				return;
 			}
-			diff = new Imagination(
+			// Everything that changed has to be undone, but only the player's work is worth keeping.
+			// Undoing the placement of an entity removes it, which isn't for one that was there before.
+			Map<UUID, EntityChange> undoEntities = new LinkedHashMap<>(diff.entityChanges());
+			undoEntities.values().removeIf(change -> change.placement() && snapshot.hadEntity(change.uuid()));
+			ImaginationRecovery.writePendingWorldRevert(client,
+				new Imagination(diff.id(), diff.name(), diff.createdAt(), diff.changes(), undoEntities));
+			Imagination edits = onlyEdits(diff, working);
+			if (edits.isEmpty()) {
+				return;
+			}
+			Imagination kept = new Imagination(
 				UUID.randomUUID(),
 				interruptedName(),
 				System.currentTimeMillis(),
-				diff.changes(),
-				diff.entityChanges()
-			);
-			ImaginationStorage.save(client, diff);
-			ImaginationRecovery.writePendingWorldRevert(client, diff);
-			SurvivalCreativityMod.LOGGER.info("Auto-saved interrupted imagination as \"{}\"", diff.name());
+				edits.changes(),
+				edits.entityChanges()
+			).markOnlyEdits();
+			ImaginationStorage.save(client, kept);
+			SurvivalCreativityMod.LOGGER.info("Auto-saved interrupted imagination as \"{}\"", kept.name());
 		} catch (Exception e) {
 			SurvivalCreativityMod.LOGGER.error("Failed to auto-save disconnected imagination", e);
 		}
@@ -736,7 +731,7 @@ public final class ImaginationManager {
 				diff.entityChanges(),
 				diff.playerMaterials(),
 				diff.playerEditedPositions()
-			);
+			).markOnlyEdits();
 			ImaginationStorage.save(client, kept);
 			SurvivalCreativityMod.LOGGER.info("Auto-saved interrupted imagination as \"{}\"", kept.name());
 			return kept.name();
@@ -810,6 +805,7 @@ public final class ImaginationManager {
 
 	/** After disconnect saves finish — drop in-memory quit-guard (pending file remains for join). */
 	public void onDisconnectFinished() {
+		PrefabPlacement.INSTANCE.stop();
 		clearQuitGuard();
 	}
 
@@ -836,6 +832,7 @@ public final class ImaginationManager {
 	}
 
 	private void clearSessionState() {
+		EditTracker.INSTANCE.end();
 		working = null;
 		sessionSnapshot = null;
 		privateCopy = false;
@@ -864,6 +861,14 @@ public final class ImaginationManager {
 			return;
 		}
 		sessionSnapshot.ensureCaptured(level, pos);
+	}
+
+	/** A new entity, as opposed to one that came with a chunk. */
+	public void onSessionEntityAdded(Entity entity) {
+		WorldSnapshot snapshot = sessionSnapshot;
+		if (isEditing() && snapshot != null) {
+			snapshot.onEntityAdded(entity);
+		}
 	}
 
 	public void onSessionBlockChanged(BlockPos pos, BlockState state) {
@@ -902,15 +907,28 @@ public final class ImaginationManager {
 			client.player.sendOverlayMessage(Component.translatable("message.survivalcreativitymod.exit_edit_first"));
 			return;
 		}
+		PrefabPlacement.INSTANCE.stop();
+		showPreview(client, imagination);
+		client.gui.setScreen(null);
+		client.player.sendOverlayMessage(
+			Component.translatable("message.survivalcreativitymod.preview_start", imagination.name()));
+	}
+
+	/** Switches the shown hologram (null for none) without telling the player. */
+	public void showPreview(Minecraft client, @Nullable Imagination imagination) {
+		if (mode == ImaginationMode.EDITING) {
+			return;
+		}
+		if (imagination == null) {
+			clearPreview(client, false);
+			return;
+		}
 		preview = imagination;
 		suppressedPreview.clear();
 		HologramSettings.applySliceFromImagination(imagination);
 		seedSatisfiedPreview(client.level);
 		rebuildGhostEntities(client.level);
 		mode = ImaginationMode.PREVIEWING;
-		client.gui.setScreen(null);
-		client.player.sendOverlayMessage(
-			Component.translatable("message.survivalcreativitymod.preview_start", imagination.name()));
 	}
 
 	/** Hide hologram markers for work already done in the live world. */
@@ -950,8 +968,13 @@ public final class ImaginationManager {
 			ghostEntities = List.of();
 			return;
 		}
+		ghostEntities = createGhostEntities(level, preview);
+	}
+
+	/** Stand-ins for an imagination's entities, for drawing only. */
+	public static List<GhostEntity> createGhostEntities(ClientLevel level, Imagination imagination) {
 		List<GhostEntity> built = new ArrayList<>();
-		for (EntityChange change : preview.entityChanges().values()) {
+		for (EntityChange change : imagination.entityChanges().values()) {
 			if (!ImaginedEntities.isTrackedData(change.data(), level)) {
 				continue;
 			}
@@ -963,7 +986,7 @@ public final class ImaginationManager {
 			EntityNbt.freezeForHologram(entity);
 			built.add(new GhostEntity(entity, change.placement()));
 		}
-		ghostEntities = Collections.unmodifiableList(built);
+		return Collections.unmodifiableList(built);
 	}
 
 	public void onRealBlockPlaced(BlockPos pos) {

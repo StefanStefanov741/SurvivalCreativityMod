@@ -5,11 +5,15 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import com.llamalad7.mixinextras.sugar.Local;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
 
 import ortero.survivalcreativity.com.client.imagination.ImaginationManager;
+import ortero.survivalcreativity.com.client.prefab.PrefabPlacement;
 import ortero.survivalcreativity.com.client.sandbox.Sandbox;
 
 /**
@@ -82,6 +86,28 @@ public abstract class MinecraftMixin {
 	@Inject(method = "disconnect(Lnet/minecraft/client/gui/screens/Screen;ZZ)V", at = @At("RETURN"))
 	private void survivalcreativity$afterDisconnect3(Screen screen, boolean glitchlessLeaving, boolean transfer, CallbackInfo ci) {
 		ImaginationManager.INSTANCE.onDisconnectFinished();
+	}
+
+	/** While placing a prefab, a right click sets it in place instead of using the held item. */
+	@Inject(method = "startUseItem", at = @At("HEAD"), cancellable = true)
+	private void survivalcreativity$setPrefabInPlace(CallbackInfo ci) {
+		if (PrefabPlacement.INSTANCE.onUse((Minecraft) (Object) this)) {
+			ci.cancel();
+		}
+	}
+
+	/** The game moves on to the other hand when what is in view didn't react to the first. */
+	@Inject(
+		method = "startUseItem",
+		at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/LocalPlayer;getItemInHand(Lnet/minecraft/world/InteractionHand;)Lnet/minecraft/world/item/ItemStack;"),
+		cancellable = true
+	)
+	private void survivalcreativity$pickUpPrefab(CallbackInfo ci, @Local InteractionHand hand) {
+		Minecraft self = (Minecraft) (Object) this;
+		if (hand == InteractionHand.OFF_HAND && self.player.getMainHandItem().isEmpty()
+			&& PrefabPlacement.INSTANCE.onEmptyHandUse(self)) {
+			ci.cancel();
+		}
 	}
 
 	/** Reconfiguration / server switch tears the level down: never leave a private world behind. */

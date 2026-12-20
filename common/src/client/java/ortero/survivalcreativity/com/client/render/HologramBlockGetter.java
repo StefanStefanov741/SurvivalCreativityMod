@@ -14,9 +14,7 @@ import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.FluidState;
 
 import ortero.survivalcreativity.com.client.imagination.BlockChange;
-import ortero.survivalcreativity.com.client.imagination.Imagination;
 import ortero.survivalcreativity.com.client.imagination.ImaginationFluids;
-import ortero.survivalcreativity.com.client.imagination.ImaginationManager;
 
 /**
  * Block view for hologram fluid meshing: only imagined placement blocks exist,
@@ -24,21 +22,19 @@ import ortero.survivalcreativity.com.client.imagination.ImaginationManager;
  */
 public final class HologramBlockGetter implements BlockAndTintGetter {
 	private final ClientLevel level;
-	private final Imagination imagination;
-	private final ImaginationManager manager;
+	private final HologramView hologram;
 
-	public HologramBlockGetter(ClientLevel level, Imagination imagination, ImaginationManager manager) {
+	HologramBlockGetter(ClientLevel level, HologramView hologram) {
 		this.level = level;
-		this.imagination = imagination;
-		this.manager = manager;
+		this.hologram = hologram;
 	}
 
 	@Override
 	public BlockState getBlockState(BlockPos pos) {
-		if (manager.isSuppressed(pos)) {
+		if (hologram.isSuppressed(pos)) {
 			return Blocks.AIR.defaultBlockState();
 		}
-		BlockChange change = imagination.get(pos);
+		BlockChange change = hologram.change(pos);
 		if (change != null && change.placement()) {
 			BlockState real = level.getBlockState(pos);
 			if (real.equals(change.imaginedState())) {

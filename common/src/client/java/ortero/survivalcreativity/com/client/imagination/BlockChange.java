@@ -57,27 +57,25 @@ public record BlockChange(
 		return originalState.equals(state) && Objects.equals(originalBlockEntity, be);
 	}
 
-	public CompoundTag save() {
-		CompoundTag tag = new CompoundTag();
-		tag.putBoolean("placement", placement);
-		tag.put("imagined", NbtUtils.writeBlockState(imaginedState));
-		tag.put("original", NbtUtils.writeBlockState(originalState));
-		if (imaginedBlockEntity != null) {
-			tag.put("imaginedBe", imaginedBlockEntity.copy());
-		}
-		if (originalBlockEntity != null) {
-			tag.put("originalBe", originalBlockEntity.copy());
-		}
-		return tag;
-	}
-
+	/** As written by older versions, see {@link ChangesNbt}. */
 	public static BlockChange load(CompoundTag tag, HolderGetter<Block> blocks) {
 		boolean placement = tag.getBooleanOr("placement", true);
-		BlockState imagined = NbtUtils.readBlockState(blocks, tag.getCompoundOrEmpty("imagined"));
-		BlockState original = NbtUtils.readBlockState(blocks, tag.getCompoundOrEmpty("original"));
+		BlockState imagined = readState(tag.getCompoundOrEmpty("imagined"), blocks);
+		BlockState original = readState(tag.getCompoundOrEmpty("original"), blocks);
 		CompoundTag imaginedBe = tag.contains("imaginedBe") ? tag.getCompoundOrEmpty("imaginedBe").copy() : null;
 		CompoundTag originalBe = tag.contains("originalBe") ? tag.getCompoundOrEmpty("originalBe").copy() : null;
 		return new BlockChange(placement, imagined, original, imaginedBe, originalBe);
+	}
+
+	/** Earlier versions of the game called things differently in there. */
+	private static BlockState readState(CompoundTag tag, HolderGetter<Block> blocks) {
+		if (!tag.contains("id") && tag.contains("Name")) {
+			CompoundTag renamed = new CompoundTag();
+			renamed.putString("id", tag.getStringOr("Name", ""));
+			renamed.put("properties", tag.getCompoundOrEmpty("Properties"));
+			tag = renamed;
+		}
+		return NbtUtils.readBlockState(blocks, tag);
 	}
 
 	public static @Nullable CompoundTag saveBlockEntity(BlockEntity be, HolderLookup.Provider registries) {

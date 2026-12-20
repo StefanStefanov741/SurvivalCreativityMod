@@ -7,10 +7,13 @@ import java.util.Map;
 
 import org.jetbrains.annotations.Nullable;
 
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
-import net.minecraft.core.Vec3i;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -64,9 +67,14 @@ public final class PrefabSkyWorld implements SandboxWorld {
 	public static final float SPAWN_YAW = 180.0F;
 	private static final float SPAWN_PITCH = 15.0F;
 
-	public static final double BORDER_SIZE = 192.0;
-	/** Chunks kept loaded around the origin; must cover the whole border. */
-	private static final int CHUNK_RADIUS = 6;
+	/** Largest width and depth of a prefab. */
+	public static final int BORDER_SIZE = 1000;
+	/** Where blocks can be, relative to {@link #ANCHOR}: inside the border and the world's height. */
+	public static final PrefabTransform.Bounds AREA = new PrefabTransform.Bounds(
+		1 - BORDER_SIZE / 2, -64 - ANCHOR.getY(), 1 - BORDER_SIZE / 2 - ANCHOR.getZ(),
+		BORDER_SIZE / 2, 319 - ANCHOR.getY(), BORDER_SIZE / 2 - ANCHOR.getZ());
+	/** Chunks around the platform that are always loaded. */
+	private static final int CHUNK_RADIUS = 2;
 	private static final long NOON = 6000L;
 
 	/** Values that differ between two otherwise identical entities and mean nothing to a prefab. */
@@ -77,6 +85,12 @@ public final class PrefabSkyWorld implements SandboxWorld {
 	private final @Nullable Prefab prefab;
 	private final CompoundTag playerItems;
 	private volatile BlockPos spawn = SPAWN;
+	/**
+	 * Every chunk something was built in, and those around it. They stay loaded, so saving never
+	 * misses a part of the build, however far away the player is. Server thread only.
+	 */
+	private final LongSet builtChunks = new LongLinkedOpenHashSet();
+	private long lastBuiltChunk = ChunkPos.INVALID_CHUNK_POS;
 	private volatile Prefab.@Nullable Contents initialContents;
 
 	public PrefabSkyWorld(@Nullable Prefab prefab, CompoundTag playerItems) {
@@ -148,22 +162,43 @@ public final class PrefabSkyWorld implements SandboxWorld {
 		border.setDamagePerBlock(0.0);
 		border.setWarningBlocks(0);
 
-		// The whole build area stays loaded, so saving never misses a part of the build.
 		for (int x = -CHUNK_RADIUS; x <= CHUNK_RADIUS; x++) {
 			for (int z = -CHUNK_RADIUS; z <= CHUNK_RADIUS; z++) {
-				level.getChunkSource().updateChunkForced(new ChunkPos(x, z), true);
+				keepLoaded(level, x, z);
 			}
 		}
-		for (int x = -CHUNK_RADIUS; x <= CHUNK_RADIUS; x++) {
-			for (int z = -CHUNK_RADIUS; z <= CHUNK_RADIUS; z++) {
-				level.getChunk(x, z);
-			}
+		if (prefab != null) {
+			// Asked for all at once, they load in parallel.
+			prefab.blocks().keySet().forEach(pos -> onChanged(level, pos.offset(ANCHOR)));
 		}
+		builtChunks.forEach(chunk -> level.getChunk(ChunkPos.getX(chunk), ChunkPos.getZ(chunk)));
 		if (prefab != null) {
 			applyPrefab(level, prefab);
 		}
 		placePlatform(level);
 		spawn = findSafeSpawn(level);
+	}
+
+	@Override
+	public void onChanged(ServerLevel level, BlockPos pos) {
+		int x = SectionPos.blockToSectionCoord(pos.getX());
+		int z = SectionPos.blockToSectionCoord(pos.getZ());
+		long chunk = ChunkPos.pack(x, z);
+		if (chunk == lastBuiltChunk || !isInBuildArea(level, pos)) {
+			return;
+		}
+		lastBuiltChunk = chunk;
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				keepLoaded(level, x + dx, z + dz);
+			}
+		}
+	}
+
+	private void keepLoaded(ServerLevel level, int x, int z) {
+		if (builtChunks.add(ChunkPos.pack(x, z))) {
+			level.getChunkSource().updateChunkForced(new ChunkPos(x, z), true);
+		}
 	}
 
 	/** Restores the 3×3 bedrock platform, without overwriting anything already built there. */
@@ -203,7 +238,7 @@ public final class PrefabSkyWorld implements SandboxWorld {
 			}
 		}
 		for (CompoundTag tag : prefab.entities()) {
-			Entity entity = EntityNbt.load(level, shifted(tag, ANCHOR));
+			Entity entity = EntityNbt.load(level, PrefabTransform.moveEntity(tag, ANCHOR));
 			if (entity != null) {
 				level.tryAddFreshEntityWithPassengers(entity);
 			}
@@ -215,33 +250,33 @@ public final class PrefabSkyWorld implements SandboxWorld {
 	 * aid (the platform and B-summoned blocks) and is never part of a prefab. Runs on the
 	 * private server's thread.
 	 */
-	public static Prefab.Contents capture(ServerLevel level) {
+	public Prefab.Contents capture(ServerLevel level) {
 		Map<BlockPos, Prefab.PrefabBlock> blocks = new LinkedHashMap<>();
 		var registries = level.registryAccess();
 		BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-		for (int cx = -CHUNK_RADIUS; cx <= CHUNK_RADIUS; cx++) {
-			for (int cz = -CHUNK_RADIUS; cz <= CHUNK_RADIUS; cz++) {
-				LevelChunk chunk = level.getChunk(cx, cz);
-				LevelChunkSection[] sections = chunk.getSections();
-				for (int index = 0; index < sections.length; index++) {
-					LevelChunkSection section = sections[index];
-					if (section.hasOnlyAir()) {
-						continue;
-					}
-					int baseX = cx << 4;
-					int baseY = level.getSectionYFromSectionIndex(index) << 4;
-					int baseZ = cz << 4;
-					for (int y = 0; y < 16; y++) {
-						for (int z = 0; z < 16; z++) {
-							for (int x = 0; x < 16; x++) {
-								BlockState state = section.getBlockState(x, y, z);
-								if (state.isAir() || state.is(Blocks.BEDROCK)) {
-									continue;
-								}
-								cursor.set(baseX + x, baseY + y, baseZ + z);
-								CompoundTag be = BlockChange.saveBlockEntity(level.getBlockEntity(cursor), registries);
-								blocks.put(cursor.subtract(ANCHOR), new Prefab.PrefabBlock(state, be));
+		for (long key : builtChunks.toLongArray()) {
+			LevelChunk chunk = level.getChunk(ChunkPos.getX(key), ChunkPos.getZ(key));
+			LevelChunkSection[] sections = chunk.getSections();
+			for (int index = 0; index < sections.length; index++) {
+				LevelChunkSection section = sections[index];
+				if (section.hasOnlyAir()) {
+					continue;
+				}
+				int baseX = chunk.getPos().getMinBlockX();
+				int baseY = level.getSectionYFromSectionIndex(index) << 4;
+				int baseZ = chunk.getPos().getMinBlockZ();
+				for (int y = 0; y < 16; y++) {
+					for (int z = 0; z < 16; z++) {
+						for (int x = 0; x < 16; x++) {
+							BlockState state = section.getBlockState(x, y, z);
+							if (state.isAir() || state.is(Blocks.BEDROCK)) {
+								continue;
 							}
+							cursor.set(baseX + x, baseY + y, baseZ + z);
+							CompoundTag be = state.hasBlockEntity()
+								? BlockChange.saveBlockEntity(chunk.getBlockEntity(cursor), registries)
+								: null;
+							blocks.put(cursor.subtract(ANCHOR), new Prefab.PrefabBlock(state, be));
 						}
 					}
 				}
@@ -255,29 +290,25 @@ public final class PrefabSkyWorld implements SandboxWorld {
 			}
 			CompoundTag tag = EntityNbt.save(entity);
 			if (tag != null) {
-				entities.add(shifted(tag, ANCHOR.multiply(-1)));
+				entities.add(PrefabTransform.moveEntity(withoutNoise(tag), ANCHOR.multiply(-1)));
 			}
 		}
 		return new Prefab.Contents(blocks, entities);
 	}
 
-	/** Copy of saved entity data (and its passengers') moved by {@code offset}, without per-copy noise. */
-	private static CompoundTag shifted(CompoundTag source, Vec3i offset) {
+	/** Copy of saved entity data (and its passengers') without what differs from copy to copy. */
+	static CompoundTag withoutNoise(CompoundTag source) {
 		CompoundTag tag = source.copy();
 		for (String key : VOLATILE_ENTITY_DATA) {
 			tag.remove(key);
 		}
-		tag.read("Pos", Vec3.CODEC).ifPresent(pos ->
-			tag.store("Pos", Vec3.CODEC, pos.add(offset.getX(), offset.getY(), offset.getZ())));
-		tag.read("block_pos", BlockPos.CODEC).ifPresent(pos ->
-			tag.store("block_pos", BlockPos.CODEC, pos.offset(offset)));
 		ListTag passengers = tag.getListOrEmpty("Passengers");
 		if (!passengers.isEmpty()) {
-			ListTag moved = new ListTag();
+			ListTag cleaned = new ListTag();
 			for (int i = 0; i < passengers.size(); i++) {
-				moved.add(shifted(passengers.getCompoundOrEmpty(i), offset));
+				cleaned.add(withoutNoise(passengers.getCompoundOrEmpty(i)));
 			}
-			tag.put("Passengers", moved);
+			tag.put("Passengers", cleaned);
 		}
 		return tag;
 	}

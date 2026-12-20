@@ -48,7 +48,9 @@ public final class PrefabSession implements Sandbox.Owner {
 		/** Edit an existing prefab: K asks to confirm, then overwrites it. */
 		EDIT,
 		/** Start from an existing prefab: K asks for a new, unused name. */
-		COPY
+		COPY,
+		/** Start from a hologram of the player's world: K asks for a new, unused name. */
+		HOLOGRAM
 	}
 
 	/** Fall this far below the world bottom and you're put back on the platform. */
@@ -99,6 +101,18 @@ public final class PrefabSession implements Sandbox.Owner {
 		start(client, Kind.COPY, prefab);
 	}
 
+	/** {@code hologram} comes from {@link HologramPrefabs}. */
+	public void startFromHologram(Minecraft client, Prefab hologram) {
+		if (!HologramPrefabs.fits(hologram)) {
+			client.gui.setScreen(null);
+			if (client.player != null) {
+				client.player.sendOverlayMessage(Component.translatable("message.survivalcreativitymod.prefab_too_big"));
+			}
+			return;
+		}
+		start(client, Kind.HOLOGRAM, hologram);
+	}
+
 	private void start(Minecraft client, Kind kind, @Nullable Prefab source) {
 		LocalPlayer player = client.player;
 		if (active || Sandbox.INSTANCE.isRunning() || player == null) {
@@ -111,6 +125,9 @@ public final class PrefabSession implements Sandbox.Owner {
 		if (player.isDeadOrDying() || player.isSleeping()) {
 			player.sendOverlayMessage(Component.translatable("message.survivalcreativitymod.prefab_cannot_start"));
 			return;
+		}
+		if (PrefabPlacement.INSTANCE.isMoving()) {
+			PrefabPlacement.INSTANCE.stop();
 		}
 		PrefabSkyWorld world = new PrefabSkyWorld(source, SandboxPlayerData.of(player, false));
 		this.kind = kind;
@@ -133,12 +150,13 @@ public final class PrefabSession implements Sandbox.Owner {
 		if (world != null) {
 			server.execute(() -> world.rememberInitialContents(server.overworld()));
 		}
-		server.setRescue(() -> rescued = PrefabSkyWorld.capture(server.overworld()));
+		server.setRescue(() -> rescued = world == null ? null : world.capture(server.overworld()));
 		if (client.player != null) {
 			client.player.sendOverlayMessage(Component.translatable(switch (kind) {
 				case NEW -> "message.survivalcreativitymod.prefab_enter_new";
 				case EDIT -> "message.survivalcreativitymod.prefab_enter_edit";
 				case COPY -> "message.survivalcreativitymod.prefab_enter_copy";
+				case HOLOGRAM -> "message.survivalcreativitymod.prefab_enter_hologram";
 			}, source != null ? source.name() : ""));
 		}
 		SurvivalCreativityMod.LOGGER.info("Entered prefab sky world ({}{})", kind,
@@ -206,9 +224,10 @@ public final class PrefabSession implements Sandbox.Owner {
 	}
 
 	/** Reads the build from the private server. Null if there is no world to read. */
-	private static Prefab.@Nullable Contents capture() {
+	private Prefab.@Nullable Contents capture() {
 		SandboxServer server = Sandbox.INSTANCE.server();
-		return server == null ? null : server.call(() -> PrefabSkyWorld.capture(server.overworld()));
+		PrefabSkyWorld world = this.world;
+		return server == null || world == null ? null : server.call(() -> world.capture(server.overworld()));
 	}
 
 	// —— Player actions ——
@@ -279,10 +298,9 @@ public final class PrefabSession implements Sandbox.Owner {
 			return;
 		}
 		Set<String> taken = PrefabStorage.takenNameKeys(client, null);
-		String suggestion = kind == Kind.COPY && source != null
-			? PrefabStorage.uniqueName(Component.translatable(
-				"screen.survivalcreativitymod.prefab_copy_name", source.name()).getString(), taken)
-			: "";
+		String suggestion = source == null ? "" : PrefabStorage.uniqueName(kind == Kind.COPY
+			? Component.translatable("screen.survivalcreativitymod.prefab_copy_name", source.name()).getString()
+			: source.name(), taken);
 		client.gui.setScreen(new SavePrefabScreen(
 			suggestion,
 			taken,

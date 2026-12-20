@@ -54,7 +54,7 @@ import ortero.survivalcreativity.com.client.imagination.ImaginationManager;
 import ortero.survivalcreativity.com.client.sandbox.Sandbox;
 
 /**
- * Renders hologram overlays only while previewing a saved imagination in survival.
+ * Renders the hologram being previewed, or the prefab being placed.
  */
 public final class GhostBlockRenderer {
 	private static final Logger LOGGER = SurvivalCreativityMod.LOGGER;
@@ -62,7 +62,8 @@ public final class GhostBlockRenderer {
 	private static final int BREAK_RGB = 0xFF5555;
 	private static final int FULL_BRIGHT = 0xF000F0;
 	private static final int[] NO_TINT_LAYERS = new int[0];
-	private static final double RENDER_DISTANCE_SQ = 96.0 * 96.0;
+	private static final double RENDER_DISTANCE = 96.0;
+	private static final double RENDER_DISTANCE_SQ = RENDER_DISTANCE * RENDER_DISTANCE;
 
 	/** Stand-ins for hologram blocks with their own renderer (chests, signs, …), for the shown hologram. */
 	private static final Map<BlockChange, Optional<BlockEntity>> BLOCK_ENTITIES = new IdentityHashMap<>();
@@ -82,6 +83,16 @@ public final class GhostBlockRenderer {
 			BlockEntityModels.create(level, pos, change.imaginedState(), change.imaginedBlockEntity()))).orElse(null);
 	}
 
+	/**
+	 * A hologram's blocks are a little smaller than real ones. A block's model and what its own
+	 * renderer adds have to agree on that, or a sign's board covers its text.
+	 */
+	private static void moveToBlock(PoseStack poseStack, Vec3 camera, BlockPos pos) {
+		poseStack.translate(pos.getX() - camera.x, pos.getY() - camera.y, pos.getZ() - camera.z);
+		poseStack.translate(0.02, 0.02, 0.02);
+		poseStack.scale(0.96f, 0.96f, 0.96f);
+	}
+
 	private static void submitGhostBlockEntity(
 		SubmitNodeCollector collector,
 		PoseStack poseStack,
@@ -91,7 +102,7 @@ public final class GhostBlockRenderer {
 	) {
 		Vec3 camera = cameraState.pos;
 		poseStack.pushPose();
-		poseStack.translate(pos.getX() - camera.x, pos.getY() - camera.y, pos.getZ() - camera.z);
+		moveToBlock(poseStack, camera, pos);
 		try {
 			BlockEntityModels.submit(blockEntity, poseStack, collector, cameraState, camera);
 		} catch (RuntimeException e) {
@@ -182,14 +193,8 @@ public final class GhostBlockRenderer {
 	}
 
 	public static void renderHologramOverlays(SubmitNodeCollector collector, PoseStack poseStack, LevelRenderState levelState) {
-		ImaginationManager manager = ImaginationManager.INSTANCE;
-		if (!manager.isPreviewing() || Sandbox.INSTANCE.isInside()) {
+		if (Sandbox.INSTANCE.isInside()) {
 			// The hologram belongs to the real world; it waits there while the player is in a private one.
-			return;
-		}
-
-		Imagination overlay = manager.preview();
-		if (overlay == null || overlay.isEmpty()) {
 			return;
 		}
 
@@ -198,59 +203,65 @@ public final class GhostBlockRenderer {
 		if (level == null) {
 			return;
 		}
+		HologramView hologram = HologramView.current(client);
+		if (hologram == null || hologram.imagination().isEmpty()) {
+			return;
+		}
 
 		CameraRenderState cameraState = levelState.cameraRenderState;
 		Vec3 camera = cameraState.pos;
 
-		HologramBlockGetter hologramBlocks = new HologramBlockGetter(level, overlay, manager);
+		HologramBlockGetter hologramBlocks = new HologramBlockGetter(level, hologram);
 
 		Parts parts = new Parts(camera);
-		for (var entry : overlay.changes().entrySet()) {
-			BlockPos pos = entry.getKey();
-			if (manager.isSuppressed(pos) || !HologramSettings.isInSlice(pos)) {
-				continue;
-			}
+		// The camera as seen from the hologram, whose blocks and entities stay where its positions say.
+		Vec3 nearby = camera.subtract(Vec3.atLowerCornerOf(hologram.offset()));
+		HologramIndex.of(hologram.imagination()).forEachNear(nearby, RENDER_DISTANCE, entry -> {
+			BlockPos pos = hologram.inWorld(entry.getKey());
 			if (pos.distToCenterSqr(camera.x, camera.y, camera.z) > RENDER_DISTANCE_SQ) {
-				continue;
+				return;
+			}
+			if (hologram.isSuppressed(pos) || !hologram.isInSlice(pos)) {
+				return;
 			}
 
 			BlockChange change = entry.getValue();
 			BlockState real = level.getBlockState(pos);
 			if (isChangeSatisfied(change, real)) {
-				continue;
+				return;
 			}
 			if (change.placement()) {
 				if (isObstructedByOriginal(change, real)) {
-					if (!HologramSettings.hideBreaks()) {
+					if (!hologram.hideBreaks()) {
 						parts.addBlock(pos, out -> submitBreakMarker(out, poseStack, camera, pos, real));
 					}
-				} else if (!HologramSettings.hidePlacements()) {
+				} else if (!hologram.hidePlacements()) {
 					parts.addBlock(pos, out -> submitGhostPlacement(
-						client, out, poseStack, level, hologramBlocks, overlay, manager, camera, pos, change.imaginedState()));
-					BlockEntity blockEntity = blockEntity(level, overlay, pos, change);
+						client, out, poseStack, level, hologramBlocks, hologram, camera, pos, change.imaginedState()));
+					BlockEntity blockEntity = blockEntity(level, hologram.imagination(), pos, change);
 					if (blockEntity != null) {
 						parts.addModel(Vec3.atCenterOf(pos), out -> submitGhostBlockEntity(out, poseStack, cameraState, pos, blockEntity));
 					}
 				}
-			} else if (!HologramSettings.hideBreaks()) {
+			} else if (!hologram.hideBreaks()) {
 				parts.addBlock(pos, out -> submitBreakMarker(out, poseStack, camera, pos, real));
 			}
-		}
+		});
 
 		EntityRenderDispatcher dispatcher = client.getEntityRenderDispatcher();
-		for (ImaginationManager.GhostEntity ghost : manager.ghostEntities()) {
-			if (!HologramSettings.isInSlice(ghost.entity().position())) {
-				continue;
-			}
-			if (ghost.placement() ? HologramSettings.hidePlacements() : HologramSettings.hideBreaks()) {
-				continue;
-			}
+		for (ImaginationManager.GhostEntity ghost : hologram.entities()) {
 			Entity entity = ghost.entity();
-			if (entity.distanceToSqr(camera.x, camera.y, camera.z) > RENDER_DISTANCE_SQ) {
+			if (!hologram.isInSlice(entity.position())) {
 				continue;
 			}
-			parts.addModel(entity.getBoundingBox().getCenter(), out ->
-				submitGhostEntity(dispatcher, out, poseStack, cameraState, camera, ghost));
+			if (ghost.placement() ? hologram.hidePlacements() : hologram.hideBreaks()) {
+				continue;
+			}
+			if (entity.distanceToSqr(nearby) > RENDER_DISTANCE_SQ) {
+				continue;
+			}
+			parts.addModel(entity.getBoundingBox().getCenter().add(Vec3.atLowerCornerOf(hologram.offset())), out ->
+				submitGhostEntity(dispatcher, out, poseStack, cameraState, nearby, ghost));
 		}
 		parts.submit(collector);
 	}
@@ -284,8 +295,7 @@ public final class GhostBlockRenderer {
 		PoseStack poseStack,
 		ClientLevel level,
 		HologramBlockGetter hologramBlocks,
-		Imagination overlay,
-		ImaginationManager manager,
+		HologramView hologram,
 		Vec3 camera,
 		BlockPos pos,
 		BlockState state
@@ -297,7 +307,7 @@ public final class GhostBlockRenderer {
 
 		VoxelShape shape = state.getShape(level, pos, CollisionContext.empty());
 		if (!state.isAir() && (fluid.isEmpty() || !shape.isEmpty())) {
-			submitGhostSolid(client, collector, poseStack, level, overlay, manager, camera, pos, state);
+			submitGhostSolid(client, collector, poseStack, level, hologram, camera, pos, state);
 		}
 	}
 
@@ -306,8 +316,7 @@ public final class GhostBlockRenderer {
 		OrderedSubmitNodeCollector collector,
 		PoseStack poseStack,
 		ClientLevel level,
-		Imagination overlay,
-		ImaginationManager manager,
+		HologramView hologram,
 		Vec3 camera,
 		BlockPos pos,
 		BlockState state
@@ -319,9 +328,7 @@ public final class GhostBlockRenderer {
 		int[] tintLayers = resolveTintLayers(client, state, level, pos);
 
 		poseStack.pushPose();
-		poseStack.translate(pos.getX() - camera.x, pos.getY() - camera.y, pos.getZ() - camera.z);
-		poseStack.translate(0.02, 0.02, 0.02);
-		poseStack.scale(0.96f, 0.96f, 0.96f);
+		moveToBlock(poseStack, camera, pos);
 
 		collector.submitCustomGeometry(poseStack, RenderTypes.translucentMovingBlock(), (pose, consumer) -> {
 			QuadInstance instance = new QuadInstance();
@@ -329,7 +336,7 @@ public final class GhostBlockRenderer {
 			instance.setOverlayCoords(OverlayTexture.NO_OVERLAY);
 			for (BlockStateModelPart part : parts) {
 				for (Direction direction : Direction.values()) {
-					if (shouldCullGhostFace(level, overlay, manager, pos.relative(direction))) {
+					if (shouldCullGhostFace(level, hologram, pos.relative(direction))) {
 						continue;
 					}
 					for (BakedQuad quad : part.getQuads(direction)) {
@@ -351,16 +358,10 @@ public final class GhostBlockRenderer {
 
 	private static boolean shouldCullGhostFace(
 		ClientLevel level,
-		Imagination overlay,
-		ImaginationManager manager,
+		HologramView hologram,
 		BlockPos neighbor
 	) {
 		BlockState neighborReal = level.getBlockState(neighbor);
-		if (manager.isSuppressed(neighbor) || (overlay.get(neighbor) != null
-			&& overlay.get(neighbor).placement()
-			&& isChangeSatisfied(overlay.get(neighbor), neighborReal))) {
-			return !neighborReal.isAir();
-		}
 		return !neighborReal.isAir();
 	}
 

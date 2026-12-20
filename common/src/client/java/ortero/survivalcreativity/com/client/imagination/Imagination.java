@@ -30,6 +30,8 @@ public final class Imagination {
 	 * that only stored material tallies). Empty set = tracked, no edits yet.
 	 */
 	private @Nullable Set<BlockPos> playerEditedPositions;
+	/** False for older saves, which also hold what the world did by itself (see {@link HologramCleanup}). */
+	private boolean onlyEdits;
 
 	public Imagination(
 		UUID id,
@@ -86,7 +88,7 @@ public final class Imagination {
 
 	/** Mutable copy that keeps the same id (for overwrite-on-save when editing). */
 	public Imagination copyForEdit() {
-		return new Imagination(
+		Imagination copy = new Imagination(
 			id,
 			name,
 			createdAt,
@@ -95,6 +97,18 @@ public final class Imagination {
 			playerMaterials,
 			playerEditedPositions == null ? null : new LinkedHashSet<>(playerEditedPositions)
 		);
+		copy.onlyEdits = onlyEdits;
+		return copy;
+	}
+
+	public boolean isOnlyEdits() {
+		return onlyEdits;
+	}
+
+	/** Everything in here is the player's work. */
+	public Imagination markOnlyEdits() {
+		onlyEdits = true;
+		return this;
 	}
 
 	public UUID id() {
@@ -199,17 +213,9 @@ public final class Imagination {
 		tag.putString("id", id.toString());
 		tag.putString("name", name);
 		tag.putLong("createdAt", createdAt);
+		tag.putBoolean("onlyEdits", onlyEdits);
 
-		ListTag list = new ListTag();
-		for (Map.Entry<BlockPos, BlockChange> entry : changes.entrySet()) {
-			CompoundTag entryTag = entry.getValue().save();
-			BlockPos pos = entry.getKey();
-			entryTag.putInt("x", pos.getX());
-			entryTag.putInt("y", pos.getY());
-			entryTag.putInt("z", pos.getZ());
-			list.add(entryTag);
-		}
-		tag.put("changes", list);
+		tag.put("blocks", ChangesNbt.save(changes));
 
 		ListTag entities = new ListTag();
 		for (EntityChange change : entityChanges.values()) {
@@ -221,15 +227,7 @@ public final class Imagination {
 			tag.put("playerMaterials", playerMaterials.save());
 		}
 		if (playerEditedPositions != null) {
-			ListTag edited = new ListTag();
-			for (BlockPos pos : playerEditedPositions) {
-				CompoundTag p = new CompoundTag();
-				p.putInt("x", pos.getX());
-				p.putInt("y", pos.getY());
-				p.putInt("z", pos.getZ());
-				edited.add(p);
-			}
-			tag.put("playerEdited", edited);
+			tag.putIntArray("editedPositions", ChangesNbt.savePositions(playerEditedPositions));
 		}
 		return tag;
 	}
@@ -240,16 +238,11 @@ public final class Imagination {
 		long createdAt = tag.getLongOr("createdAt", System.currentTimeMillis());
 		HolderGetter<Block> blocks = level.holderLookup(Registries.BLOCK);
 
-		Map<BlockPos, BlockChange> changes = new LinkedHashMap<>();
-		ListTag list = tag.getListOrEmpty("changes");
-		for (int i = 0; i < list.size(); i++) {
-			CompoundTag entryTag = list.getCompoundOrEmpty(i);
-			BlockPos pos = new BlockPos(
-				entryTag.getIntOr("x", 0),
-				entryTag.getIntOr("y", 0),
-				entryTag.getIntOr("z", 0)
-			);
-			changes.put(pos, BlockChange.load(entryTag, blocks));
+		Map<BlockPos, BlockChange> changes;
+		if (tag.contains("blocks")) {
+			changes = ChangesNbt.load(tag.getCompoundOrEmpty("blocks"), blocks);
+		} else {
+			changes = loadOldChanges(tag.getListOrEmpty("changes"), blocks);
 		}
 
 		Map<UUID, EntityChange> entityChanges = new LinkedHashMap<>();
@@ -267,7 +260,9 @@ public final class Imagination {
 		}
 
 		Set<BlockPos> edited = null;
-		if (tag.contains("playerEdited")) {
+		if (tag.contains("editedPositions")) {
+			edited = ChangesNbt.loadPositions(tag.getIntArray("editedPositions").orElse(new int[0]));
+		} else if (tag.contains("playerEdited")) {
 			edited = new LinkedHashSet<>();
 			ListTag editedList = tag.getListOrEmpty("playerEdited");
 			for (int i = 0; i < editedList.size(); i++) {
@@ -280,6 +275,23 @@ public final class Imagination {
 			}
 		}
 
-		return new Imagination(id, name, createdAt, changes, entityChanges, materials, edited);
+		Imagination imagination = new Imagination(id, name, createdAt, changes, entityChanges, materials, edited);
+		imagination.onlyEdits = tag.getBooleanOr("onlyEdits", false);
+		return imagination;
+	}
+
+	/** Older versions wrote every change out on its own. */
+	private static Map<BlockPos, BlockChange> loadOldChanges(ListTag list, HolderGetter<Block> blocks) {
+		Map<BlockPos, BlockChange> changes = new LinkedHashMap<>();
+		for (int i = 0; i < list.size(); i++) {
+			CompoundTag entryTag = list.getCompoundOrEmpty(i);
+			BlockPos pos = new BlockPos(
+				entryTag.getIntOr("x", 0),
+				entryTag.getIntOr("y", 0),
+				entryTag.getIntOr("z", 0)
+			);
+			changes.put(pos, BlockChange.load(entryTag, blocks));
+		}
+		return changes;
 	}
 }

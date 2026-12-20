@@ -116,7 +116,9 @@ public final class ImaginationStorage {
 	private static Optional<Imagination> read(Path path, Level level) {
 		try {
 			CompoundTag tag = NbtIo.readCompressed(path, NbtAccounter.unlimitedHeap());
-			return Optional.of(Imagination.load(tag, level));
+			Imagination imagination = Imagination.load(tag, level);
+			HologramCleanup.clean(imagination);
+			return Optional.of(imagination);
 		} catch (IOException e) {
 			SurvivalCreativityMod.LOGGER.error("Failed to read imagination {}", path, e);
 			return Optional.empty();

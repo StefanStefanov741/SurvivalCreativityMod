@@ -16,15 +16,17 @@ import net.minecraft.network.chat.Component;
 
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
 import ortero.survivalcreativity.com.client.imagination.ImaginationManager;
+import ortero.survivalcreativity.com.client.prefab.HologramPrefabs;
 import ortero.survivalcreativity.com.client.prefab.Prefab;
+import ortero.survivalcreativity.com.client.prefab.PrefabPlacement;
 import ortero.survivalcreativity.com.client.prefab.PrefabSession;
 import ortero.survivalcreativity.com.client.prefab.PrefabStorage;
 import ortero.survivalcreativity.com.client.render.PrefabThumbnails;
 
 /**
- * The player's prefabs. In {@link Mode#MANAGE} each row can be edited or deleted and new
- * prefabs are started from here; in {@link Mode#PICK} clicking a row chooses it as the
- * starting point for a new prefab.
+ * The player's prefabs. In {@link Mode#MANAGE} clicking one places it in the world, each can be
+ * edited or deleted, and new prefabs are started from here; in {@link Mode#PICK} clicking a row
+ * (a prefab, or a hologram in the form of one) chooses it as the starting point for a new prefab.
  */
 public class PrefabListScreen extends Screen {
 	public enum Mode {
@@ -45,10 +47,12 @@ public class PrefabListScreen extends Screen {
 	private static final int INFO_MIN_WIDTH = 110;
 	private static final int PICK_ROW_WIDTH = 300;
 	private static final int BOTTOM_AREA = 36;
+	private static final int DETAILS_COLOR = 0xFFD0D8E0;
 
 	private final Mode mode;
 	private final @Nullable Screen parent;
-	private final @Nullable Consumer<Prefab> onPick;
+	private final Consumer<Prefab> onClick;
+	private final Component hint;
 	private List<Prefab> prefabs;
 	private int scroll;
 	private int visibleRows;
@@ -56,22 +60,28 @@ public class PrefabListScreen extends Screen {
 	private int infoX;
 	private int infoWidth;
 
-	private PrefabListScreen(Mode mode, @Nullable Screen parent, @Nullable Consumer<Prefab> onPick) {
-		super(Component.translatable(mode == Mode.PICK
-			? "screen.survivalcreativitymod.prefab_pick_title"
-			: "screen.survivalcreativitymod.prefab_list_title"));
+	private PrefabListScreen(Mode mode, String name, @Nullable Screen parent, List<Prefab> prefabs, Consumer<Prefab> onClick) {
+		super(Component.translatable("screen.survivalcreativitymod." + name + "_title"));
+		this.hint = Component.translatable("screen.survivalcreativitymod." + name + "_hint");
 		this.mode = mode;
 		this.parent = parent;
-		this.onPick = onPick;
-		this.prefabs = new ArrayList<>(PrefabStorage.loadAll(Minecraft.getInstance()));
+		this.onClick = onClick;
+		this.prefabs = new ArrayList<>(prefabs);
 	}
 
 	public static PrefabListScreen manage(@Nullable Screen parent) {
-		return new PrefabListScreen(Mode.MANAGE, parent, null);
+		Minecraft client = Minecraft.getInstance();
+		return new PrefabListScreen(Mode.MANAGE, "prefab_list", parent, PrefabStorage.loadAll(client),
+			prefab -> PrefabPlacement.INSTANCE.start(client, prefab));
 	}
 
 	public static PrefabListScreen pick(Screen parent, Consumer<Prefab> onPick) {
-		return new PrefabListScreen(Mode.PICK, parent, onPick);
+		return new PrefabListScreen(Mode.PICK, "prefab_pick", parent, PrefabStorage.loadAll(Minecraft.getInstance()), onPick);
+	}
+
+	/** This world's holograms, to start a prefab from. */
+	public static PrefabListScreen pickHologram(Screen parent, Consumer<Prefab> onPick) {
+		return new PrefabListScreen(Mode.PICK, "prefab_pick_hologram", parent, HologramPrefabs.loadAll(Minecraft.getInstance()), onPick);
 	}
 
 	@Override
@@ -95,8 +105,8 @@ public class PrefabListScreen extends Screen {
 		for (int i = scroll; i < end; i++) {
 			Prefab prefab = prefabs.get(i);
 			int y = LIST_START_Y + (i - scroll) * ROW_HEIGHT;
+			addRenderableWidget(new PrefabButton(infoX, y, infoWidth, prefab));
 			if (mode == Mode.PICK) {
-				addRenderableWidget(new PrefabButton(infoX, y, infoWidth, prefab));
 				continue;
 			}
 			y += (PANEL_HEIGHT - 20) / 2;
@@ -164,12 +174,6 @@ public class PrefabListScreen extends Screen {
 		return super.mouseScrolled(x, y, scrollX, scrollY);
 	}
 
-	private void choose(Prefab prefab) {
-		if (onPick != null) {
-			onPick.accept(prefab);
-		}
-	}
-
 	private void confirmDelete(Prefab prefab) {
 		minecraft.gui.setScreen(new PrefabConfirmScreen(
 			Component.translatable("screen.survivalcreativitymod.prefab_delete_title", prefab.name()),
@@ -212,10 +216,7 @@ public class PrefabListScreen extends Screen {
 	public void extractRenderState(GuiGraphicsExtractor graphics) {
 		ScreenClip.run(graphics, width, height, () -> super.extractRenderState(graphics));
 		graphics.centeredText(font, title, width / 2, 8, 0xFFFFFFFF);
-		graphics.centeredText(font, Component.translatable(mode == Mode.PICK
-				? "screen.survivalcreativitymod.prefab_pick_hint"
-				: "screen.survivalcreativitymod.prefab_list_hint"),
-			width / 2, 22, 0xFFA0A0A0);
+		graphics.centeredText(font, hint, width / 2, 22, 0xFFA0A0A0);
 		if (prefabs.size() > visibleRows) {
 			graphics.centeredText(font, Component.translatable("screen.survivalcreativitymod.prefab_list_range",
 					scroll + 1, Math.min(prefabs.size(), scroll + visibleRows), prefabs.size()),
@@ -225,24 +226,11 @@ public class PrefabListScreen extends Screen {
 		if (prefabs.isEmpty()) {
 			graphics.centeredText(font, Component.translatable("screen.survivalcreativitymod.prefab_list_empty"),
 				width / 2, LIST_START_Y + 30, 0xFFA0A0A0);
-			return;
 		}
-		if (mode == Mode.MANAGE) {
-			int end = Math.min(prefabs.size(), scroll + visibleRows);
-			for (int i = scroll; i < end; i++) {
-				extractRowInfo(graphics, prefabs.get(i), LIST_START_Y + (i - scroll) * ROW_HEIGHT);
-			}
-		}
-	}
-
-	private void extractRowInfo(GuiGraphicsExtractor graphics, Prefab prefab, int y) {
-		graphics.fill(infoX, y, infoX + infoWidth, y + PANEL_HEIGHT, 0x66000000);
-		graphics.outline(infoX, y, infoWidth, PANEL_HEIGHT, 0x33FFFFFF);
-		extractPrefab(graphics, prefab, infoX, y, infoWidth, 0xFF9AB0C0);
 	}
 
 	/** Picture on the left; name, block count and size beside it. */
-	private static void extractPrefab(GuiGraphicsExtractor graphics, Prefab prefab, int x, int y, int width, int detailsColor) {
+	private static void extractPrefab(GuiGraphicsExtractor graphics, Prefab prefab, int x, int y, int width) {
 		int inset = (PANEL_HEIGHT - THUMBNAIL_SIZE) / 2;
 		PrefabThumbnails.extract(graphics, prefab, x + inset, y + inset, THUMBNAIL_SIZE);
 
@@ -259,24 +247,24 @@ public class PrefabListScreen extends Screen {
 			prefab.blockCount() == 1
 				? "screen.survivalcreativitymod.prefab_row_block"
 				: "screen.survivalcreativitymod.prefab_row_blocks",
-			prefab.blockCount()), textX, y + 19, detailsColor);
+			prefab.blockCount()), textX, y + 19, DETAILS_COLOR);
 		graphics.text(font, Component.translatable("screen.survivalcreativitymod.prefab_row_size", size[0], size[1], size[2]),
-			textX, y + 30, detailsColor);
+			textX, y + 30, DETAILS_COLOR);
 	}
 
-	/** A whole row as one button, for picking a prefab. */
+	/** Picture, name and size as one button. */
 	private final class PrefabButton extends Button {
 		private final Prefab prefab;
 
 		private PrefabButton(int x, int y, int width, Prefab prefab) {
-			super(x, y, width, PANEL_HEIGHT, Component.literal(prefab.name()), b -> choose(prefab), DEFAULT_NARRATION);
+			super(x, y, width, PANEL_HEIGHT, Component.literal(prefab.name()), b -> onClick.accept(prefab), DEFAULT_NARRATION);
 			this.prefab = prefab;
 		}
 
 		@Override
 		protected void extractContents(GuiGraphicsExtractor graphics) {
 			extractDefaultSprite(graphics);
-			extractPrefab(graphics, prefab, getX(), getY(), getWidth(), 0xFFD0D8E0);
+			extractPrefab(graphics, prefab, getX(), getY(), getWidth());
 		}
 	}
 

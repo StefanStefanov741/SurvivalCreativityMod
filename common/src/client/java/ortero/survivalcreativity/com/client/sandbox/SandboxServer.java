@@ -14,6 +14,7 @@ import org.jetbrains.annotations.Nullable;
 import net.minecraft.CrashReport;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.WorldStem;
 import net.minecraft.server.level.ServerLevel;
@@ -23,6 +24,7 @@ import net.minecraft.server.level.progress.LevelLoadListener;
 import net.minecraft.util.Util;
 import net.minecraft.util.profiling.InactiveProfiler;
 import net.minecraft.util.profiling.Profiler;
+import net.minecraft.world.level.Level;
 
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
 import ortero.survivalcreativity.com.client.PlatformHelper;
@@ -69,6 +71,13 @@ public final class SandboxServer extends IntegratedServer {
 
 	public boolean hasFailed() {
 		return failed;
+	}
+
+	/** Something was built (or appeared) at {@code pos}; of interest if that is in a private world. */
+	public static void onChanged(Level level, BlockPos pos) {
+		if (level instanceof ServerLevel serverLevel && serverLevel.getServer() instanceof SandboxServer server) {
+			server.world.onChanged(serverLevel, pos);
+		}
 	}
 
 	/** The world is being thrown away; nothing needs saving any more. */

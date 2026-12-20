@@ -5,7 +5,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -18,6 +20,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -37,9 +40,15 @@ public final class WorldSnapshot {
 
 	private final BlockPos origin;
 	private final int radius;
-	private final Map<Long, BlockState> blocks = new HashMap<>();
-	private final Map<Long, CompoundTag> blockEntities = new HashMap<>();
+	// In singleplayer both the client and the server note down what is about to change.
+	private final Map<Long, BlockState> blocks = new ConcurrentHashMap<>();
+	private final Map<Long, CompoundTag> blockEntities = new ConcurrentHashMap<>();
 	private final Map<UUID, CompoundTag> entities = new LinkedHashMap<>();
+	/**
+	 * Entities added to the world since. Others that aren't in {@link #entities} were there before,
+	 * only further away or in a chunk that wasn't loaded yet.
+	 */
+	private final Set<UUID> newEntities = ConcurrentHashMap.newKeySet();
 
 	private WorldSnapshot(BlockPos origin, int radius) {
 		this.origin = origin.immutable();
@@ -92,6 +101,15 @@ public final class WorldSnapshot {
 		if (beTag != null) {
 			blockEntities.put(key, beTag);
 		}
+	}
+
+	public void onEntityAdded(Entity entity) {
+		newEntities.add(entity.getUUID());
+	}
+
+	/** Whether the entity was there when the snapshot was taken. */
+	public boolean hadEntity(UUID uuid) {
+		return entities.containsKey(uuid);
 	}
 
 	public @Nullable BlockState getBlock(BlockPos pos) {
@@ -168,44 +186,6 @@ public final class WorldSnapshot {
 	}
 
 	/**
-	 * Build a revert/hologram diff from tracked dirty positions + a live level (client is fine).
-	 * Does not require the integrated server thread.
-	 */
-	public Imagination createDiffFromPositions(
-		Level level,
-		java.util.Set<BlockPos> positions,
-		String name,
-		UUID id,
-		long createdAt
-	) {
-		Map<BlockPos, BlockChange> changes = new LinkedHashMap<>();
-		if (positions == null || positions.isEmpty() || level == null) {
-			return new Imagination(id, name, createdAt, changes, Map.of());
-		}
-		HolderLookup.Provider registries = level.registryAccess();
-		for (BlockPos pos : positions) {
-			BlockState original = blocks.get(pos.asLong());
-			if (original == null) {
-				continue;
-			}
-			CompoundTag originalBe = blockEntities.get(pos.asLong());
-			BlockState now = level.getBlockState(pos);
-			CompoundTag nowBe = BlockChange.saveBlockEntity(level.getBlockEntity(pos), registries);
-			if (original.equals(now) && Objects.equals(originalBe, nowBe)) {
-				continue;
-			}
-			if (now.isAir()) {
-				if (!original.isAir() || originalBe != null) {
-					changes.put(pos.immutable(), BlockChange.remove(original, originalBe));
-				}
-			} else {
-				changes.put(pos.immutable(), BlockChange.place(now, original, nowBe, originalBe));
-			}
-		}
-		return new Imagination(id, name, createdAt, changes, Map.of());
-	}
-
-	/**
 	 * Restore only what changed vs this snapshot (never rewrite the whole cube).
 	 */
 	public void restore(Minecraft client) {
@@ -278,7 +258,7 @@ public final class WorldSnapshot {
 		}
 
 		for (Entity entity : List.copyOf(live.values())) {
-			if (!entities.containsKey(entity.getUUID())) {
+			if (!entities.containsKey(entity.getUUID()) && newEntities.contains(entity.getUUID())) {
 				entity.discard();
 				live.remove(entity.getUUID());
 			}
@@ -433,7 +413,7 @@ public final class WorldSnapshot {
 			UUID uuid = entry.getKey();
 			Entity now = live.remove(uuid);
 			if (now == null) {
-				if (ImaginedEntities.isTrackedData(entry.getValue(), level)) {
+				if (ImaginedEntities.isTrackedData(entry.getValue(), level) && isInLoadedChunk(level, entry.getValue())) {
 					entityChanges.put(uuid, EntityChange.remove(uuid, entry.getValue()));
 				}
 			} else {
@@ -445,6 +425,7 @@ public final class WorldSnapshot {
 				}
 			}
 		}
+		live.keySet().retainAll(newEntities);
 		for (Map.Entry<UUID, Entity> entry : live.entrySet()) {
 			CompoundTag data = EntityNbt.save(entry.getValue());
 			if (data != null) {
@@ -453,6 +434,18 @@ public final class WorldSnapshot {
 		}
 
 		return new Imagination(id, name, createdAt, changes, entityChanges);
+	}
+
+	/** An entity missing from a chunk that isn't loaded isn't gone, the player is just far away. */
+	private static boolean isInLoadedChunk(Level level, CompoundTag entity) {
+		Vec3 position = entity.read("Pos", Vec3.CODEC).orElse(null);
+		if (position == null) {
+			return true;
+		}
+		BlockPos pos = BlockPos.containing(position);
+		return level instanceof ServerLevel serverLevel
+			? serverLevel.areEntitiesLoaded(ChunkPos.pack(pos))
+			: level.hasChunkAt(pos);
 	}
 
 	private static @Nullable Entity findEntity(Level level, UUID uuid) {

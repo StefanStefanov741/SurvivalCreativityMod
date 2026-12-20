@@ -7,20 +7,23 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
+import ortero.survivalcreativity.com.client.prefab.HologramPrefabs;
 import ortero.survivalcreativity.com.client.prefab.PrefabSession;
 import ortero.survivalcreativity.com.client.prefab.PrefabStorage;
 
-/** How to start a new prefab: from scratch, from another prefab, or (soon) from a hologram. */
+/** How to start a new prefab: from scratch, from another prefab, or from a hologram. */
 public class NewPrefabScreen extends Screen {
 	private static final int BUTTON_WIDTH = 220;
 
 	private final Screen parent;
 	private final boolean hasPrefabs;
+	private final boolean hasHolograms;
 
 	public NewPrefabScreen(Screen parent) {
 		super(Component.translatable("screen.survivalcreativitymod.prefab_new_title"));
 		this.parent = parent;
 		this.hasPrefabs = !PrefabStorage.loadAll(Minecraft.getInstance()).isEmpty();
+		this.hasHolograms = HologramPrefabs.anyUsable(Minecraft.getInstance());
 	}
 
 	@Override
@@ -49,11 +52,14 @@ public class NewPrefabScreen extends Screen {
 
 		Button fromHologram = Button.builder(
 				Component.translatable("screen.survivalcreativitymod.prefab_from_hologram"),
-				b -> { })
+				b -> minecraft.gui.setScreen(PrefabListScreen.pickHologram(this,
+					hologram -> PrefabSession.INSTANCE.startFromHologram(minecraft, hologram))))
 			.bounds(x, y + 48, BUTTON_WIDTH, 20)
-			.tooltip(Tooltip.create(Component.translatable("screen.survivalcreativitymod.prefab_coming_soon")))
+			.tooltip(Tooltip.create(Component.translatable(hasHolograms
+				? "screen.survivalcreativitymod.prefab_from_hologram_tooltip"
+				: "screen.survivalcreativitymod.prefab_from_hologram_none")))
 			.build();
-		fromHologram.active = false;
+		fromHologram.active = hasHolograms;
 		addRenderableWidget(fromHologram);
 
 		addRenderableWidget(Button.builder(Component.translatable("gui.cancel"), b -> onClose())
