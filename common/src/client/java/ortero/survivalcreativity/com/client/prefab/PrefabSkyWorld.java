@@ -11,9 +11,11 @@ import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.SectionPos;
+import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -53,7 +55,9 @@ import ortero.survivalcreativity.com.client.sandbox.SandboxWorld;
  * <ul>
  *   <li>3×3 bedrock platform centred on {@link #PLATFORM_CENTER}; the player spawns on it.</li>
  *   <li>The placement anchor (green player hologram) stands at {@link #ANCHOR}, two blocks in
- *       front of the spawn, just off the platform's north edge, facing south toward the build.</li>
+ *       front of the spawn, just off the platform's north edge, facing south toward the build.
+ *       The player can move it ({@link #moveAnchor}); the build is saved relative to where it
+ *       stands then and the way it faces.</li>
  *   <li>A world border fences a {@link #BORDER_SIZE}-block square build area.</li>
  * </ul>
  */
@@ -82,7 +86,13 @@ public final class PrefabSkyWorld implements SandboxWorld {
 		"UUID", "Motion", "OnGround", "Air", "Fire", "fall_distance", "PortalCooldown", "invulnerable_time"
 	};
 
+	/** Where the green figure stands, and the way it faces. */
+	public record Anchor(BlockPos pos, Direction facing) {
+		public static final Anchor DEFAULT = new Anchor(ANCHOR, Direction.SOUTH);
+	}
+
 	private final @Nullable Prefab prefab;
+	private volatile Anchor anchor = Anchor.DEFAULT;
 	private final CompoundTag playerItems;
 	private volatile BlockPos spawn = SPAWN;
 	/**
@@ -105,6 +115,15 @@ public final class PrefabSkyWorld implements SandboxWorld {
 	public boolean isChanged(Prefab.Contents contents) {
 		Prefab.Contents initial = initialContents;
 		return !contents.isEmpty() && (initial == null || !contents.sameBuild(initial));
+	}
+
+	public Anchor anchor() {
+		return anchor;
+	}
+
+	/** Server thread only, like {@link #capture}, so a capture never sees half a move. */
+	public void moveAnchor(BlockPos pos, Direction facing) {
+		anchor = new Anchor(pos.immutable(), facing);
 	}
 
 	/** Call on the private server's thread once the player has arrived. */
@@ -168,8 +187,10 @@ public final class PrefabSkyWorld implements SandboxWorld {
 			}
 		}
 		if (prefab != null) {
+			anchor = new Anchor(ANCHOR.offset(intoBuildArea(prefab)), Direction.SOUTH);
 			// Asked for all at once, they load in parallel.
-			prefab.blocks().keySet().forEach(pos -> onChanged(level, pos.offset(ANCHOR)));
+			BlockPos at = anchor.pos();
+			prefab.blocks().keySet().forEach(pos -> onChanged(level, pos.offset(at)));
 		}
 		builtChunks.forEach(chunk -> level.getChunk(ChunkPos.getX(chunk), ChunkPos.getZ(chunk)));
 		if (prefab != null) {
@@ -214,11 +235,34 @@ public final class PrefabSkyWorld implements SandboxWorld {
 		}
 	}
 
+	/**
+	 * How far the figure moves from where it usually stands so that all of {@code prefab} is in
+	 * the build area. Nothing for most: only one saved with the figure moved far out needs it.
+	 */
+	private static Vec3i intoBuildArea(Prefab prefab) {
+		PrefabTransform.Bounds bounds = PrefabTransform.bounds(prefab.contents());
+		if (bounds == null) {
+			return Vec3i.ZERO;
+		}
+		return new Vec3i(
+			shift(bounds.minX(), bounds.maxX(), AREA.minX(), AREA.maxX()),
+			shift(bounds.minY(), bounds.maxY(), AREA.minY(), AREA.maxY()),
+			shift(bounds.minZ(), bounds.maxZ(), AREA.minZ(), AREA.maxZ()));
+	}
+
+	private static int shift(int min, int max, int areaMin, int areaMax) {
+		if (min < areaMin) {
+			return areaMin - min;
+		}
+		return max > areaMax ? Math.max(areaMax - max, areaMin - min) : 0;
+	}
+
 	/** Pastes a saved prefab exactly as it was captured (no neighbour reshaping). */
-	private static void applyPrefab(ServerLevel level, Prefab prefab) {
+	private void applyPrefab(ServerLevel level, Prefab prefab) {
 		var registries = level.registryAccess();
+		BlockPos at = anchor.pos();
 		for (Map.Entry<BlockPos, Prefab.PrefabBlock> entry : prefab.blocks().entrySet()) {
-			BlockPos pos = ANCHOR.offset(entry.getKey());
+			BlockPos pos = at.offset(entry.getKey());
 			if (!isInBuildArea(level, pos)) {
 				continue;
 			}
@@ -238,7 +282,7 @@ public final class PrefabSkyWorld implements SandboxWorld {
 			}
 		}
 		for (CompoundTag tag : prefab.entities()) {
-			Entity entity = EntityNbt.load(level, PrefabTransform.moveEntity(tag, ANCHOR));
+			Entity entity = EntityNbt.load(level, PrefabTransform.moveEntity(tag, at));
 			if (entity != null) {
 				level.tryAddFreshEntityWithPassengers(entity);
 			}
@@ -246,9 +290,9 @@ public final class PrefabSkyWorld implements SandboxWorld {
 	}
 
 	/**
-	 * Everything built in the sky world, relative to {@link #ANCHOR}. Bedrock is a building
-	 * aid (the platform and B-summoned blocks) and is never part of a prefab. Runs on the
-	 * private server's thread.
+	 * Everything built in the sky world, relative to the green figure and turned so that it faces
+	 * south, as {@link Prefab} keeps it. Bedrock is a building aid (the platform and B-summoned
+	 * blocks) and is never part of a prefab. Runs on the private server's thread.
 	 */
 	public Prefab.Contents capture(ServerLevel level) {
 		Map<BlockPos, Prefab.PrefabBlock> blocks = new LinkedHashMap<>();
@@ -293,7 +337,9 @@ public final class PrefabSkyWorld implements SandboxWorld {
 				entities.add(PrefabTransform.moveEntity(withoutNoise(tag), ANCHOR.multiply(-1)));
 			}
 		}
-		return new Prefab.Contents(blocks, entities);
+		Anchor anchor = this.anchor;
+		Prefab.Contents contents = PrefabTransform.move(new Prefab.Contents(blocks, entities), ANCHOR.subtract(anchor.pos()));
+		return PrefabTransform.rotate(contents, PrefabTransform.toSouthFrom(anchor.facing()));
 	}
 
 	/** Copy of saved entity data (and its passengers') without what differs from copy to copy. */

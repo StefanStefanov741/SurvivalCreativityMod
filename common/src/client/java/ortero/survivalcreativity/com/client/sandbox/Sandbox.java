@@ -180,7 +180,19 @@ public final class Sandbox {
 	 * its health is the one that matters, and is shown instead of the private world's.
 	 */
 	public @Nullable LocalPlayer bodyAtRisk() {
-		LocalPlayer body = bodyLeftBehind();
+		return freezeRealServer ? null : realCondition();
+	}
+
+	/**
+	 * The player's body in the real world while they're in the private one, if its health and
+	 * hunger mean something (not in creative or spectator mode). The HUD shows its condition in
+	 * place of the private world's, also while the real world is paused.
+	 */
+	public @Nullable LocalPlayer realCondition() {
+		if (!foregroundSandbox) {
+			return null;
+		}
+		LocalPlayer body = currentSandbox ? real.player() : Minecraft.getInstance().player;
 		MultiPlayerGameMode gameMode = currentSandbox ? real.gameMode() : Minecraft.getInstance().gameMode;
 		return body != null && gameMode != null && gameMode.getPlayerMode().isSurvival() ? body : null;
 	}

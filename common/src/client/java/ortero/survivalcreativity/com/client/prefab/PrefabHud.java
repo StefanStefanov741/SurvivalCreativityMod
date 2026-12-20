@@ -96,6 +96,8 @@ public final class PrefabHud {
 		lines.add(new Line(keyLine("hud.survivalcreativitymod.prefab_key_discard", ModKeys.keyName(ModKeys.hidePreview, "U")), TEXT_COLOR, 0));
 		lines.add(new Line(Component.translatable("hud.survivalcreativitymod.prefab_note_anchor"), NOTE_COLOR, 5));
 		lines.add(new Line(Component.translatable("hud.survivalcreativitymod.prefab_note_anchor2"), NOTE_COLOR, 0));
+		lines.add(new Line(Component.translatable("hud.survivalcreativitymod.prefab_note_anchor3",
+			Minecraft.getInstance().options.keyShift.getTranslatedKeyMessage(), useKey(Minecraft.getInstance())), NOTE_COLOR, 0));
 		lines.add(new Line(Component.translatable("hud.survivalcreativitymod.prefab_note_bedrock"), NOTE_COLOR, 0));
 		return lines;
 	}

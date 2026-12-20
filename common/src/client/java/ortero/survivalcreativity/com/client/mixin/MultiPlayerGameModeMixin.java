@@ -19,10 +19,13 @@ import ortero.survivalcreativity.com.client.sandbox.Sandbox;
 
 @Mixin(MultiPlayerGameMode.class)
 public abstract class MultiPlayerGameModeMixin {
-	/** Only asked by the HUD, for whether to show health and the like. */
+	/**
+	 * Only asked by the HUD, for whether to show health and the like. Creative mode while imagining
+	 * or building a prefab doesn't hide what the player's survival body is going through.
+	 */
 	@ModifyReturnValue(method = "canHurtPlayer", at = @At("RETURN"))
 	private boolean survivalcreativity$showRealCondition(boolean original) {
-		return original || Sandbox.INSTANCE.bodyAtRisk() != null;
+		return original || Sandbox.INSTANCE.realCondition() != null || ImaginationManager.INSTANCE.showsSurvivalCondition();
 	}
 
 	@Inject(method = "destroyBlock", at = @At("RETURN"))

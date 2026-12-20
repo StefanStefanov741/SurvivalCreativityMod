@@ -8,10 +8,14 @@ import org.jetbrains.annotations.Nullable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.component.SwingAnimation;
@@ -20,6 +24,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.sounds.BlockSoundSet;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
@@ -241,6 +247,39 @@ public final class PrefabSession implements Sandbox.Owner {
 				ModKeys.keyName(ModKeys.save, "K"),
 				ModKeys.keyName(ModKeys.hidePreview, "U")));
 		}
+	}
+
+	/** Where the green figure stands now. */
+	public PrefabSkyWorld.Anchor anchor() {
+		PrefabSkyWorld world = this.world;
+		return world == null ? PrefabSkyWorld.Anchor.DEFAULT : world.anchor();
+	}
+
+	/**
+	 * Sneak + right click on a block with an empty hand moves the green figure on top of it,
+	 * facing the way the player does. True if the click was used up by that.
+	 */
+	public boolean onSneakUse(Minecraft client) {
+		LocalPlayer player = client.player;
+		ClientLevel sky = client.level;
+		SandboxServer server = Sandbox.INSTANCE.server();
+		PrefabSkyWorld world = this.world;
+		if (!active || !Sandbox.INSTANCE.isInside() || player == null || sky == null || server == null || world == null
+			|| !player.isShiftKeyDown() || !player.getMainHandItem().isEmpty()
+			|| !(client.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) {
+			return false;
+		}
+		BlockPos pos = hit.getBlockPos().above();
+		if (!PrefabSkyWorld.isInBuildArea(sky, pos)) {
+			player.sendOverlayMessage(Component.translatable("message.survivalcreativitymod.prefab_bedrock_outside"));
+			return true;
+		}
+		Direction facing = player.getDirection();
+		server.execute(() -> world.moveAnchor(pos, facing));
+		player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
+		client.getSoundManager().play(SimpleSoundInstance.forUI(BuiltInRegistries.SOUND_EVENT.wrapAsHolder(SoundEvents.AMETHYST_BLOCK_CHIME), 1.4F, 1.0F));
+		player.sendOverlayMessage(Component.translatable("message.survivalcreativitymod.prefab_anchor_moved"));
+		return true;
 	}
 
 	public void summonBedrock(Minecraft client) {

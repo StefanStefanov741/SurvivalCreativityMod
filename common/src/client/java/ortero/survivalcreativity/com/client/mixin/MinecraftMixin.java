@@ -14,6 +14,7 @@ import net.minecraft.world.InteractionHand;
 
 import ortero.survivalcreativity.com.client.imagination.ImaginationManager;
 import ortero.survivalcreativity.com.client.prefab.PrefabPlacement;
+import ortero.survivalcreativity.com.client.prefab.PrefabSession;
 import ortero.survivalcreativity.com.client.sandbox.Sandbox;
 
 /**
@@ -88,10 +89,14 @@ public abstract class MinecraftMixin {
 		ImaginationManager.INSTANCE.onDisconnectFinished();
 	}
 
-	/** While placing a prefab, a right click sets it in place instead of using the held item. */
+	/**
+	 * While placing a prefab, a right click sets it in place instead of using the held item. In
+	 * the sky world, sneak + right click with an empty hand moves the green figure.
+	 */
 	@Inject(method = "startUseItem", at = @At("HEAD"), cancellable = true)
 	private void survivalcreativity$setPrefabInPlace(CallbackInfo ci) {
-		if (PrefabPlacement.INSTANCE.onUse((Minecraft) (Object) this)) {
+		Minecraft self = (Minecraft) (Object) this;
+		if (PrefabPlacement.INSTANCE.onUse(self) || PrefabSession.INSTANCE.onSneakUse(self)) {
 			ci.cancel();
 		}
 	}

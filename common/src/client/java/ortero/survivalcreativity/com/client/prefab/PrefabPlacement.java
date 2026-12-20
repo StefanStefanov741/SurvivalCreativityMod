@@ -23,6 +23,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
@@ -40,7 +41,8 @@ import ortero.survivalcreativity.com.client.sandbox.Sandbox;
  * A prefab being placed in the player's world: its hologram goes where the player goes and turns
  * with them, as if they were the green figure of the sky world, until they set it in place.
  *
- * <p>There it can be filled in like any hologram, or picked up again. It only becomes one of the
+ * <p>There it can be filled in like any hologram, or picked up again: then it stays where it is
+ * and keeps its place beside the player, as if they carried it. It only becomes one of the
  * world's saved holograms when the player says so.
  */
 public final class PrefabPlacement {
@@ -64,11 +66,17 @@ public final class PrefabPlacement {
 	private @Nullable Prefab prefab;
 	private PrefabTransform.@Nullable Bounds bounds;
 	private @Nullable ClientLevel level;
+	/** The way the player faces, to the nearest side. */
 	private Direction facing = Direction.SOUTH;
 	private BlockPos origin = BlockPos.ZERO;
 	private int standingY;
-	private int height;
-	private int distance;
+	/**
+	 * Where the build's anchor is from the player, as if they faced south: x to the side, y up
+	 * (scrolled height), z ahead (scrolled distance). Turns with the player.
+	 */
+	private BlockPos offset = BlockPos.ZERO;
+	/** How the build is turned from the way the player faces. */
+	private Rotation turn = Rotation.NONE;
 	/** The click that set the build in place or picked it up shouldn't do anything else. */
 	private boolean waitForRelease;
 
@@ -103,12 +111,12 @@ public final class PrefabPlacement {
 
 	/** Blocks up (or down) from where the build was saved. */
 	public int height() {
-		return height;
+		return offset.getY();
 	}
 
 	/** Blocks from the player to the nearest part of the build; 1 is right in front of them. */
 	public int distance() {
-		return bounds == null ? 0 : Math.max(0, bounds.minZ() + distance);
+		return bounds == null ? 0 : Math.max(0, bounds.rotate(turn).minZ() + offset.getZ());
 	}
 
 	/** Where the player stands, plus the scrolled height and distance: added to {@link Turned} positions. */
@@ -156,8 +164,8 @@ public final class PrefabPlacement {
 		placed = null;
 		shownBefore = null;
 		turned.clear();
-		height = 0;
-		distance = 0;
+		offset = BlockPos.ZERO;
+		turn = Rotation.NONE;
 	}
 
 	public void cancel(Minecraft client) {
@@ -191,8 +199,9 @@ public final class PrefabPlacement {
 		if (floor < standingY || !isJumping(player)) {
 			standingY = floor;
 		}
-		origin = new BlockPos(player.getBlockX(), standingY + height, player.getBlockZ()).relative(facing, distance);
-		return turned.computeIfAbsent(facing, this::turn);
+		origin = new BlockPos(player.getBlockX(), standingY, player.getBlockZ())
+			.offset(offset.rotate(PrefabTransform.fromSouthTo(facing)));
+		return turned.computeIfAbsent(turn.rotate(facing), this::turn);
 	}
 
 	private static int floorUnder(LocalPlayer player) {
@@ -240,16 +249,19 @@ public final class PrefabPlacement {
 		if (!isMoving() || bounds == null || player == null || client.level == null || wheel == 0) {
 			return false;
 		}
+		// Stays within reach and what can be built, but is never moved by that on its own.
 		if (client.hasControlDown()) {
 			// Closest is right in front of the player, unless it was built around the figure.
-			int closest = Math.min(0, 1 - bounds.minZ());
-			int furthest = Math.max(0, REACH - bounds.minZ());
-			distance = Math.clamp(distance + wheel, closest, furthest);
+			int nearest = bounds.rotate(turn).minZ();
+			int distance = offset.getZ();
+			int closest = Math.min(distance, Math.min(0, 1 - nearest));
+			int furthest = Math.max(distance, Math.max(0, REACH - nearest));
+			offset = new BlockPos(offset.getX(), offset.getY(), Math.clamp(distance + wheel, closest, furthest));
 		} else if (player.isShiftKeyDown()) {
-			// Stays within what can be built, but is never moved by that on its own.
+			int height = offset.getY();
 			int lowest = Math.min(height, Math.max(-REACH, client.level.getMinY() - standingY - bounds.minY()));
 			int highest = Math.max(height, Math.min(REACH, client.level.getMaxY() - standingY - bounds.maxY()));
-			height = Math.clamp(height + wheel, lowest, highest);
+			offset = new BlockPos(offset.getX(), Math.clamp(height + wheel, lowest, highest), offset.getZ());
 		} else {
 			return false;
 		}
@@ -272,7 +284,7 @@ public final class PrefabPlacement {
 
 	/**
 	 * Right click with an empty hand, on nothing that reacts to it, makes the build follow the
-	 * player again. True if the click was used up by that.
+	 * player again, from where it is now. True if the click was used up by that.
 	 */
 	public boolean onEmptyHandUse(Minecraft client) {
 		LocalPlayer player = client.player;
@@ -284,8 +296,17 @@ public final class PrefabPlacement {
 		placed = null;
 		ImaginationManager.INSTANCE.showPreview(client, shownBefore);
 		shownBefore = null;
+		// Keeps its place and turn beside the player, as it is from where they stand now.
+		Direction placedFacing = turn.rotate(facing);
 		facing = player.getDirection();
 		standingY = floorUnder(player);
+		for (Rotation rotation : Rotation.values()) {
+			if (rotation.rotate(facing) == placedFacing) {
+				turn = rotation;
+			}
+		}
+		BlockPos standing = new BlockPos(player.getBlockX(), standingY, player.getBlockZ());
+		offset = origin.subtract(standing).rotate(PrefabTransform.toSouthFrom(facing));
 		update(client);
 		return true;
 	}

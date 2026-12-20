@@ -12,7 +12,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.world.level.block.Rotation;
 
 import ortero.survivalcreativity.com.client.imagination.Imagination;
 import ortero.survivalcreativity.com.client.imagination.ImaginationStorage;
@@ -74,13 +73,7 @@ public final class HologramPrefabs {
 				entities.add(PrefabSkyWorld.withoutNoise(change.data()));
 			}
 		});
-		Rotation toSouth = switch (PrefabTransform.fromSouthTo(facing)) {
-			case CLOCKWISE_90 -> Rotation.COUNTERCLOCKWISE_90;
-			case COUNTERCLOCKWISE_90 -> Rotation.CLOCKWISE_90;
-			case CLOCKWISE_180 -> Rotation.CLOCKWISE_180;
-			case NONE -> Rotation.NONE;
-		};
-		Prefab.Contents turned = PrefabTransform.rotate(new Prefab.Contents(blocks, entities), toSouth);
+		Prefab.Contents turned = PrefabTransform.rotate(new Prefab.Contents(blocks, entities), PrefabTransform.toSouthFrom(facing));
 		return PrefabTransform.move(turned, onPlatform(PrefabTransform.bounds(turned)));
 	}
 

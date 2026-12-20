@@ -2,6 +2,7 @@ package ortero.survivalcreativity.com.client.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.math.Axis;
 
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
@@ -49,7 +50,8 @@ public final class PrefabAnchorRenderer {
 			return;
 		}
 		Vec3 camera = levelState.cameraRenderState.pos;
-		BlockPos anchor = PrefabSkyWorld.ANCHOR;
+		PrefabSkyWorld.Anchor anchor = PrefabSession.INSTANCE.anchor();
+		BlockPos pos = anchor.pos();
 
 		// A slow breathing pulse makes it read as a hologram rather than a solid figure.
 		float pulse = 0.5F + 0.5F * Mth.sin((Util.getMillis() % 4000L) / 4000.0F * Mth.TWO_PI);
@@ -58,7 +60,9 @@ public final class PrefabAnchorRenderer {
 		int outline = ARGB.color(200 + (int) (55 * pulse), OUTLINE_RGB);
 
 		poseStack.pushPose();
-		poseStack.translate(anchor.getX() + 0.5 - camera.x, anchor.getY() - camera.y, anchor.getZ() + 0.5 - camera.z);
+		poseStack.translate(pos.getX() + 0.5 - camera.x, pos.getY() - camera.y, pos.getZ() + 0.5 - camera.z);
+		// Drawn facing south (+Z).
+		poseStack.rotate(Axis.YP.rotationDegrees(-anchor.facing().toYRot()));
 
 		collector.submitCustomGeometry(poseStack, RenderTypes.debugFilledBox(), (pose, consumer) -> {
 			for (float[] part : PARTS) {

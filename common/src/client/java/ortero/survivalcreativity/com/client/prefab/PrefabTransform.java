@@ -35,6 +35,20 @@ public final class PrefabTransform {
 		};
 	}
 
+	/** The turn that makes something facing {@code direction} face south. */
+	public static Rotation toSouthFrom(Direction direction) {
+		return inverse(fromSouthTo(direction));
+	}
+
+	/** The turn that undoes {@code rotation}. */
+	public static Rotation inverse(Rotation rotation) {
+		return switch (rotation) {
+			case CLOCKWISE_90 -> Rotation.COUNTERCLOCKWISE_90;
+			case COUNTERCLOCKWISE_90 -> Rotation.CLOCKWISE_90;
+			default -> rotation;
+		};
+	}
+
 	/** The whole build, turned around the block at the origin (where the player stands). */
 	public static Prefab.Contents rotate(Prefab.Contents contents, Rotation rotation) {
 		if (rotation == Rotation.NONE) {
@@ -143,6 +157,15 @@ public final class PrefabTransform {
 
 	/** Inclusive. */
 	public record Bounds(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+		/** The same box turned around the origin, like {@link #rotate} turns the build. */
+		public Bounds rotate(Rotation rotation) {
+			BlockPos min = new BlockPos(minX, minY, minZ).rotate(rotation);
+			BlockPos max = new BlockPos(maxX, maxY, maxZ).rotate(rotation);
+			return new Bounds(
+				Math.min(min.getX(), max.getX()), minY, Math.min(min.getZ(), max.getZ()),
+				Math.max(min.getX(), max.getX()), maxY, Math.max(min.getZ(), max.getZ()));
+		}
+
 		public boolean contains(Bounds other) {
 			return other.minX >= minX && other.minY >= minY && other.minZ >= minZ
 				&& other.maxX <= maxX && other.maxY <= maxY && other.maxZ <= maxZ;

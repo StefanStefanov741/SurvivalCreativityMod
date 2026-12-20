@@ -20,7 +20,7 @@ import ortero.survivalcreativity.com.client.sandbox.Sandbox;
 
 /**
  * Draws the prefab builder instructions on top of the regular HUD. In a private world the hearts,
- * hunger, armor and air are those of the player's body in the real one, see {@link Sandbox#bodyAtRisk()}.
+ * hunger, armor and air are those of the player's body in the real one, see {@link Sandbox#realCondition()}.
  */
 @Mixin(Hud.class)
 public abstract class HudMixin {
@@ -32,7 +32,7 @@ public abstract class HudMixin {
 	/** Whose condition to show. */
 	@ModifyReturnValue(method = "getCameraPlayer", at = @At("RETURN"))
 	private @Nullable Player survivalcreativity$showRealCondition(@Nullable Player original) {
-		Player body = Sandbox.INSTANCE.bodyAtRisk();
+		Player body = Sandbox.INSTANCE.realCondition();
 		return body != null ? body : original;
 	}
 
@@ -42,7 +42,7 @@ public abstract class HudMixin {
 		at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/Hud;getCameraPlayer()Lnet/minecraft/world/entity/player/Player;")
 	)
 	private @Nullable Player survivalcreativity$ownHotbar(Hud hud, Operation<Player> original) {
-		return Sandbox.INSTANCE.bodyAtRisk() == null
+		return Sandbox.INSTANCE.realCondition() == null
 			? original.call(hud)
 			: Minecraft.getInstance().getCameraEntity() instanceof Player player ? player : null;
 	}

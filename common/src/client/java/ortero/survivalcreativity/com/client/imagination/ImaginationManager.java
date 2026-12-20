@@ -113,6 +113,14 @@ public final class ImaginationManager {
 		return isEditing() && privateCopy;
 	}
 
+	/**
+	 * Imagining in the real world (singleplayer) after leaving survival or adventure mode for it:
+	 * the player's health and hunger still count for when they're back, so they stay in view.
+	 */
+	public boolean showsSurvivalCondition() {
+		return isEditing() && !privateCopy && previousGameType != null && previousGameType.isSurvival();
+	}
+
 	public boolean isPreviewing() {
 		return mode == ImaginationMode.PREVIEWING;
 	}
