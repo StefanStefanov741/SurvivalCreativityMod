@@ -8,12 +8,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 import org.jetbrains.annotations.Nullable;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
@@ -55,7 +58,8 @@ import ortero.survivalcreativity.com.client.sandbox.SandboxServer;
 import ortero.survivalcreativity.com.client.sandbox.SandboxWorld;
 
 /**
- * A private copy of everything loaded around the player, for imagining on a server.
+ * A private copy of everything loaded around the player, for imagining on a server and for
+ * picking a build to turn into a prefab.
  *
  * <p>The copy is taken in one go on the render thread ({@link #copy}) and turned into chunks
  * as the private server asks for them. Same coordinates, dimension settings, biomes, time and
@@ -77,6 +81,8 @@ public final class SurroundingsWorld implements SandboxWorld {
 
 	/** Emptied as chunks are created; the private server keeps them from then on. */
 	private final Map<ChunkPos, ChunkCopy> chunks = new ConcurrentHashMap<>();
+	/** Every chunk there is a copy of; past them there is nothing. */
+	private final Set<ChunkPos> copied = ConcurrentHashMap.newKeySet();
 	private final List<ClockCopy> clocks = new ArrayList<>();
 	private final @Nullable ResourceKey<DimensionType> dimensionKey;
 	private final DimensionType dimension;
@@ -92,7 +98,7 @@ public final class SurroundingsWorld implements SandboxWorld {
 	private final float xRot;
 	private final CompoundTag player;
 
-	private SurroundingsWorld(ClientLevel level, LocalPlayer player) {
+	private SurroundingsWorld(ClientLevel level, LocalPlayer player, boolean withItems) {
 		this.dimensionKey = level.dimensionTypeRegistration().unwrapKey().orElse(null);
 		this.dimension = level.dimensionType();
 		this.seaLevel = level.getSeaLevel();
@@ -105,12 +111,22 @@ public final class SurroundingsWorld implements SandboxWorld {
 		this.position = player.position();
 		this.yRot = player.getYRot();
 		this.xRot = player.getXRot();
-		this.player = SandboxPlayerData.of(player, player.getAbilities().flying);
+		CompoundTag data = SandboxPlayerData.of(player, player.getAbilities().flying);
+		if (!withItems) {
+			data.remove("Inventory");
+			data.remove("equipment");
+		}
+		this.player = data;
 	}
 
 	/** Render thread. */
 	public static SurroundingsWorld copy(ClientLevel level, LocalPlayer player) {
-		SurroundingsWorld world = new SurroundingsWorld(level, player);
+		return copy(level, player, true);
+	}
+
+	/** @param withItems whether the player brings their items along */
+	public static SurroundingsWorld copy(ClientLevel level, LocalPlayer player, boolean withItems) {
+		SurroundingsWorld world = new SurroundingsWorld(level, player, withItems);
 		long start = System.nanoTime();
 
 		Map<ChunkPos, List<CompoundTag>> entities = new HashMap<>();
@@ -131,12 +147,14 @@ public final class SurroundingsWorld implements SandboxWorld {
 		ClientChunkCache cache = level.getChunkSource();
 		ChunkPos center = player.chunkPosition();
 		int radius = Math.max((int) Math.round(Math.sqrt(cache.getMaxChunksCount())), 8);
+		Map<BlockPos, CompoundTag> complete = blockEntitiesOfOwnWorld(level, center, radius);
 		for (int x = center.x() - radius; x <= center.x() + radius; x++) {
 			for (int z = center.z() - radius; z <= center.z() + radius; z++) {
 				LevelChunk chunk = cache.getChunk(x, z, false);
 				if (chunk != null) {
 					ChunkPos pos = new ChunkPos(x, z);
-					world.chunks.put(pos, copyChunk(chunk, entities.getOrDefault(pos, List.of())));
+					world.chunks.put(pos, copyChunk(chunk, entities.getOrDefault(pos, List.of()), complete));
+					world.copied.add(pos);
 				}
 			}
 		}
@@ -161,7 +179,47 @@ public final class SurroundingsWorld implements SandboxWorld {
 			&& !entity.isRemoved();
 	}
 
-	private static ChunkCopy copyChunk(LevelChunk chunk, List<CompoundTag> entities) {
+	/**
+	 * In singleplayer, the block entities as the world itself has them. A server tells players
+	 * only what they need to see, so chests would otherwise come along empty.
+	 */
+	private static Map<BlockPos, CompoundTag> blockEntitiesOfOwnWorld(ClientLevel level, ChunkPos center, int radius) {
+		IntegratedServer server = Minecraft.getInstance().getSingleplayerServer();
+		if (server == null) {
+			return Map.of();
+		}
+		try {
+			return server.submit(() -> {
+				Map<BlockPos, CompoundTag> result = new HashMap<>();
+				ServerLevel own = server.getLevel(level.dimension());
+				if (own == null) {
+					return result;
+				}
+				var registries = own.registryAccess();
+				for (int x = center.x() - radius; x <= center.x() + radius; x++) {
+					for (int z = center.z() - radius; z <= center.z() + radius; z++) {
+						LevelChunk chunk = own.getChunkSource().getChunkNow(x, z);
+						if (chunk == null) {
+							continue;
+						}
+						for (BlockEntity blockEntity : chunk.getBlockEntities().values()) {
+							try {
+								result.put(blockEntity.getBlockPos(), blockEntity.saveWithFullMetadata(registries));
+							} catch (RuntimeException e) {
+								SurvivalCreativityMod.LOGGER.warn("Could not copy block entity at {}", blockEntity.getBlockPos(), e);
+							}
+						}
+					}
+				}
+				return result;
+			}).get(10, TimeUnit.SECONDS);
+		} catch (Exception e) {
+			SurvivalCreativityMod.LOGGER.warn("Could not read block entities of the world, copying what is shown instead", e);
+			return Map.of();
+		}
+	}
+
+	private static ChunkCopy copyChunk(LevelChunk chunk, List<CompoundTag> entities, Map<BlockPos, CompoundTag> complete) {
 		LevelChunkSection[] sections = chunk.getSections();
 		SectionCopy[] copies = new SectionCopy[sections.length];
 		for (int i = 0; i < sections.length; i++) {
@@ -172,6 +230,11 @@ public final class SurroundingsWorld implements SandboxWorld {
 		List<CompoundTag> blockEntities = new ArrayList<>();
 		var registries = chunk.getLevel().registryAccess();
 		for (BlockEntity blockEntity : chunk.getBlockEntities().values()) {
+			CompoundTag own = complete.get(blockEntity.getBlockPos());
+			if (own != null) {
+				blockEntities.add(own);
+				continue;
+			}
 			try {
 				blockEntities.add(blockEntity.saveWithFullMetadata(registries));
 			} catch (RuntimeException e) {
@@ -285,6 +348,10 @@ public final class SurroundingsWorld implements SandboxWorld {
 			}
 		}
 		return result;
+	}
+
+	public boolean isCopied(ChunkPos pos) {
+		return copied.contains(pos);
 	}
 
 	@Override

@@ -37,7 +37,9 @@ public final class PrefabHud {
 		if (client.player == null || client.gui.hud.isHidden()) {
 			return;
 		}
-		if (PrefabSession.INSTANCE.isActive()) {
+		if (BuildPickSession.INSTANCE.isActive()) {
+			extractPanel(graphics, client.font, pickingLines(client, BuildPickSession.INSTANCE), true);
+		} else if (PrefabSession.INSTANCE.isActive()) {
 			extractPanel(graphics, client.font, buildingLines(PrefabSession.INSTANCE), true);
 		} else if (PrefabPlacement.INSTANCE.prefab() != null) {
 			PrefabPlacement placement = PrefabPlacement.INSTANCE;
@@ -60,6 +62,31 @@ public final class PrefabHud {
 		lines.add(new Line(Component.translatable("hud.survivalcreativitymod.placing_now",
 			height > 0 ? "+" + height : Integer.toString(height), placement.distance()), NOTE_COLOR, 5));
 		return lines;
+	}
+
+	private static List<Line> pickingLines(Minecraft client, BuildPickSession session) {
+		List<Line> lines = new ArrayList<>();
+		lines.add(new Line(Component.translatable("hud.survivalcreativitymod.pick_title"), TITLE_COLOR, 0));
+		int[] size = session.size();
+		int placed = (session.corner(0) != null ? 1 : 0) + (session.corner(1) != null ? 1 : 0);
+		lines.add(new Line(size != null
+			? Component.translatable("hud.survivalcreativitymod.pick_size", size[0], size[1], size[2])
+			: Component.translatable("hud.survivalcreativitymod.pick_corners", placed), size != null ? TITLE_COLOR : SUBTITLE_COLOR, 0));
+		lines.add(new Line(keyLine("hud.survivalcreativitymod.pick_place", useKey(client)), TEXT_COLOR, 5));
+		lines.add(new Line(keyLine("hud.survivalcreativitymod.pick_take", attackKey(client)), TEXT_COLOR, 0));
+		lines.add(new Line(keyLine("hud.survivalcreativitymod.pick_save", ModKeys.keyName(ModKeys.save, "K")), TEXT_COLOR, 0));
+		lines.add(new Line(keyLine("hud.survivalcreativitymod.pick_back", ModKeys.keyName(ModKeys.hidePreview, "U")), TEXT_COLOR, 0));
+		lines.add(new Line(Component.translatable("hud.survivalcreativitymod.pick_note"), NOTE_COLOR, 5));
+		lines.add(new Line(Component.translatable("hud.survivalcreativitymod.pick_note2"), NOTE_COLOR, 0));
+		lines.add(new Line(Component.translatable("hud.survivalcreativitymod.pick_note3"), NOTE_COLOR, 0));
+		return lines;
+	}
+
+	/** The game calls the left mouse button "Left Button". */
+	private static Component attackKey(Minecraft client) {
+		return client.options.keyAttack.saveString().equals("key.mouse.left")
+			? Component.translatable("hud.survivalcreativitymod.left_click")
+			: client.options.keyAttack.getTranslatedKeyMessage();
 	}
 
 	private static List<Line> placedLines(Minecraft client, Prefab prefab) {

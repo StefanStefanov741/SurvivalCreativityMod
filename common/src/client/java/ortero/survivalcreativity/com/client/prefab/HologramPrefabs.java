@@ -51,7 +51,11 @@ public final class HologramPrefabs {
 
 	/** Whether the sky world is large enough for all of it. */
 	static boolean fits(Prefab hologram) {
-		PrefabTransform.Bounds bounds = PrefabTransform.bounds(hologram.contents());
+		return fits(hologram.contents());
+	}
+
+	static boolean fits(Prefab.Contents contents) {
+		PrefabTransform.Bounds bounds = PrefabTransform.bounds(contents);
 		return bounds != null && PrefabSkyWorld.AREA.contains(bounds);
 	}
 
@@ -73,7 +77,15 @@ public final class HologramPrefabs {
 				entities.add(PrefabSkyWorld.withoutNoise(change.data()));
 			}
 		});
-		Prefab.Contents turned = PrefabTransform.rotate(new Prefab.Contents(blocks, entities), PrefabTransform.toSouthFrom(facing));
+		return inFrontOfFigure(new Prefab.Contents(blocks, entities), facing);
+	}
+
+	/**
+	 * A build from the player's world, wherever it is, as a prefab: turned so that the side seen
+	 * while facing {@code facing} is its front, and set in front of the green figure.
+	 */
+	static Prefab.Contents inFrontOfFigure(Prefab.Contents contents, Direction facing) {
+		Prefab.Contents turned = PrefabTransform.rotate(contents, PrefabTransform.toSouthFrom(facing));
 		return PrefabTransform.move(turned, onPlatform(PrefabTransform.bounds(turned)));
 	}
 

@@ -15,6 +15,7 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.phys.BlockHitResult;
 
 import ortero.survivalcreativity.com.client.imagination.ImaginationManager;
+import ortero.survivalcreativity.com.client.prefab.BuildPickSession;
 import ortero.survivalcreativity.com.client.sandbox.Sandbox;
 
 @Mixin(MultiPlayerGameMode.class)
@@ -26,6 +27,12 @@ public abstract class MultiPlayerGameModeMixin {
 	@ModifyReturnValue(method = "canHurtPlayer", at = @At("RETURN"))
 	private boolean survivalcreativity$showRealCondition(boolean original) {
 		return original || Sandbox.INSTANCE.realCondition() != null || ImaginationManager.INSTANCE.showsSurvivalCondition();
+	}
+
+	/** A ghost picking a build has no experience of its own to show. */
+	@ModifyReturnValue(method = "hasExperience", at = @At("RETURN"))
+	private boolean survivalcreativity$noGhostExperience(boolean original) {
+		return original && !BuildPickSession.INSTANCE.isInCopy();
 	}
 
 	@Inject(method = "destroyBlock", at = @At("RETURN"))

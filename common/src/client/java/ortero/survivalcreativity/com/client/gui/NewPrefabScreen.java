@@ -7,11 +7,12 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
+import ortero.survivalcreativity.com.client.prefab.BuildPickSession;
 import ortero.survivalcreativity.com.client.prefab.HologramPrefabs;
 import ortero.survivalcreativity.com.client.prefab.PrefabSession;
 import ortero.survivalcreativity.com.client.prefab.PrefabStorage;
 
-/** How to start a new prefab: from scratch, from another prefab, or from a hologram. */
+/** How to start a new prefab: from scratch, from another prefab, from a hologram or from what stands in the world. */
 public class NewPrefabScreen extends Screen {
 	private static final int BUTTON_WIDTH = 220;
 
@@ -62,8 +63,15 @@ public class NewPrefabScreen extends Screen {
 		fromHologram.active = hasHolograms;
 		addRenderableWidget(fromHologram);
 
+		addRenderableWidget(Button.builder(
+				Component.translatable("screen.survivalcreativitymod.prefab_from_build"),
+				b -> BuildPickSession.INSTANCE.start(minecraft))
+			.bounds(x, y + 72, BUTTON_WIDTH, 20)
+			.tooltip(Tooltip.create(Component.translatable("screen.survivalcreativitymod.prefab_from_build_tooltip")))
+			.build());
+
 		addRenderableWidget(Button.builder(Component.translatable("gui.cancel"), b -> onClose())
-			.bounds(width / 2 - 50, y + 84, 100, 20)
+			.bounds(width / 2 - 50, y + 108, 100, 20)
 			.build());
 	}
 

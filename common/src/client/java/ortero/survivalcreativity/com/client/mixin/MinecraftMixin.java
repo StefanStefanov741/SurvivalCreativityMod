@@ -4,6 +4,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import com.llamalad7.mixinextras.sugar.Local;
 
@@ -13,6 +14,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 
 import ortero.survivalcreativity.com.client.imagination.ImaginationManager;
+import ortero.survivalcreativity.com.client.prefab.BuildPickSession;
 import ortero.survivalcreativity.com.client.prefab.PrefabPlacement;
 import ortero.survivalcreativity.com.client.prefab.PrefabSession;
 import ortero.survivalcreativity.com.client.sandbox.Sandbox;
@@ -91,12 +93,13 @@ public abstract class MinecraftMixin {
 
 	/**
 	 * While placing a prefab, a right click sets it in place instead of using the held item. In
-	 * the sky world, sneak + right click with an empty hand moves the green figure.
+	 * the sky world, sneak + right click with an empty hand moves the green figure. While picking a
+	 * build, only the corner blocks can be used.
 	 */
 	@Inject(method = "startUseItem", at = @At("HEAD"), cancellable = true)
 	private void survivalcreativity$setPrefabInPlace(CallbackInfo ci) {
 		Minecraft self = (Minecraft) (Object) this;
-		if (PrefabPlacement.INSTANCE.onUse(self) || PrefabSession.INSTANCE.onSneakUse(self)) {
+		if (BuildPickSession.INSTANCE.onUse(self) || PrefabPlacement.INSTANCE.onUse(self) || PrefabSession.INSTANCE.onSneakUse(self)) {
 			ci.cancel();
 		}
 	}
@@ -111,6 +114,28 @@ public abstract class MinecraftMixin {
 		Minecraft self = (Minecraft) (Object) this;
 		if (hand == InteractionHand.OFF_HAND && self.player.getMainHandItem().isEmpty()
 			&& PrefabPlacement.INSTANCE.onEmptyHandUse(self)) {
+			ci.cancel();
+		}
+	}
+
+	/** While picking a build, a left click only ever takes a corner block back. */
+	@Inject(method = "startAttack", at = @At("HEAD"), cancellable = true)
+	private void survivalcreativity$pickBuildAttack(CallbackInfoReturnable<Boolean> cir) {
+		if (BuildPickSession.INSTANCE.onAttack((Minecraft) (Object) this)) {
+			cir.setReturnValue(false);
+		}
+	}
+
+	@Inject(method = "continueAttack", at = @At("HEAD"), cancellable = true)
+	private void survivalcreativity$pickBuildHoldAttack(boolean down, CallbackInfo ci) {
+		if (BuildPickSession.INSTANCE.isInCopy()) {
+			ci.cancel();
+		}
+	}
+
+	@Inject(method = "pickBlockOrEntity", at = @At("HEAD"), cancellable = true)
+	private void survivalcreativity$pickBuildPickBlock(CallbackInfo ci) {
+		if (BuildPickSession.INSTANCE.isInCopy()) {
 			ci.cancel();
 		}
 	}
