@@ -3,13 +3,11 @@ package ortero.survivalcreativity.com.client.imagination;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Locale;
 
 import org.jetbrains.annotations.Nullable;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
-import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
@@ -59,20 +57,12 @@ public final class HologramSettings {
 		return hidePlacements;
 	}
 
-	public static void setHidePlacements(boolean hide) {
-		hidePlacements = hide;
-	}
-
 	public static void toggleHidePlacements() {
 		hidePlacements = !hidePlacements;
 	}
 
 	public static boolean hideBreaks() {
 		return hideBreaks;
-	}
-
-	public static void setHideBreaks(boolean hide) {
-		hideBreaks = hide;
 	}
 
 	public static void toggleHideBreaks() {
@@ -125,12 +115,6 @@ public final class HologramSettings {
 
 	public static void setSliceMaxZ(@Nullable Integer value) {
 		sliceMaxZ = value;
-	}
-
-	public static boolean hasSlice() {
-		return sliceMinX != null || sliceMaxX != null
-			|| sliceMinY != null || sliceMaxY != null
-			|| sliceMinZ != null || sliceMaxZ != null;
 	}
 
 	public static void clearSlice() {
@@ -246,9 +230,5 @@ public final class HologramSettings {
 			.resolve("config")
 			.resolve(SurvivalCreativityMod.MOD_ID)
 			.resolve("hologram_opacity.txt");
-	}
-
-	public static String opacityLabel() {
-		return String.format(Locale.ROOT, "%d%%", opacityPercent());
 	}
 }

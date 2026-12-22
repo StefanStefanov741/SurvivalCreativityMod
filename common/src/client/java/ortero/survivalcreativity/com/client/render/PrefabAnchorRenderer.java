@@ -78,7 +78,7 @@ public final class PrefabAnchorRenderer {
 			arrowHead(pose, consumer, 0.62F, 0.95F, 0.2F, y, fill);
 		});
 
-		collector.submitShapeOutline(poseStack, silhouette(), GhostBlockRenderer.lines(), outline, 2.0F, false);
+		collector.submitShapeOutline(poseStack, silhouette(), HologramStyle.lines(), outline, 2.0F, false);
 		poseStack.popPose();
 	}
 

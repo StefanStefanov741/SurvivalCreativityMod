@@ -16,6 +16,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
 public final class Imagination {
 	private final UUID id;
@@ -143,10 +144,6 @@ public final class Imagination {
 		this.playerMaterials = playerMaterials;
 	}
 
-	public boolean hasPlayerMaterials() {
-		return playerMaterials != null;
-	}
-
 	public @Nullable Set<BlockPos> playerEditedPositions() {
 		return playerEditedPositions == null ? null : Collections.unmodifiableSet(playerEditedPositions);
 	}
@@ -167,10 +164,6 @@ public final class Imagination {
 		return changes.get(pos);
 	}
 
-	public void putEntity(EntityChange change) {
-		entityChanges.put(change.uuid(), change);
-	}
-
 	public void removeEntity(UUID uuid) {
 		entityChanges.remove(uuid);
 	}
@@ -185,24 +178,9 @@ public final class Imagination {
 
 	/** Inclusive axis-aligned bounds of all block changes, or null if there are none. */
 	public @Nullable BlockBounds blockBounds() {
-		if (changes.isEmpty()) {
-			return null;
-		}
-		int minX = Integer.MAX_VALUE;
-		int minY = Integer.MAX_VALUE;
-		int minZ = Integer.MAX_VALUE;
-		int maxX = Integer.MIN_VALUE;
-		int maxY = Integer.MIN_VALUE;
-		int maxZ = Integer.MIN_VALUE;
-		for (BlockPos pos : changes.keySet()) {
-			minX = Math.min(minX, pos.getX());
-			minY = Math.min(minY, pos.getY());
-			minZ = Math.min(minZ, pos.getZ());
-			maxX = Math.max(maxX, pos.getX());
-			maxY = Math.max(maxY, pos.getY());
-			maxZ = Math.max(maxZ, pos.getZ());
-		}
-		return new BlockBounds(minX, minY, minZ, maxX, maxY, maxZ);
+		return BoundingBox.encapsulatingPositions(changes.keySet())
+			.map(box -> new BlockBounds(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ()))
+			.orElse(null);
 	}
 
 	public record BlockBounds(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {

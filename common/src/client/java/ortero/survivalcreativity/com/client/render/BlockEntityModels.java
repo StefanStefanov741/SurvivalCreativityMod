@@ -23,7 +23,6 @@ import ortero.survivalcreativity.com.SurvivalCreativityMod;
 
 /** Chests, signs, beds, banners, … aren't drawn by their block model but by a separate renderer. */
 final class BlockEntityModels {
-	private static final int FULL_BRIGHT = 0xF000F0;
 
 	private BlockEntityModels() {
 	}
@@ -61,7 +60,7 @@ final class BlockEntityModels {
 		}
 		BlockEntityRenderState state = renderer.createRenderState();
 		renderer.extractRenderState(blockEntity, state, 0.0F, cameraPos, null);
-		state.lightCoords = FULL_BRIGHT;
+		state.lightCoords = HologramStyle.FULL_BRIGHT;
 		renderer.submit(state, poseStack, collector, camera);
 	}
 }

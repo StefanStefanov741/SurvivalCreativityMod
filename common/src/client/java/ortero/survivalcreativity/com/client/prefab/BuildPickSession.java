@@ -49,11 +49,12 @@ import ortero.survivalcreativity.com.client.ModKeys;
 import ortero.survivalcreativity.com.client.gui.SavePrefabScreen;
 import ortero.survivalcreativity.com.client.imagination.BlockChange;
 import ortero.survivalcreativity.com.client.imagination.EntityNbt;
-import ortero.survivalcreativity.com.client.imagination.ImaginationManager;
 import ortero.survivalcreativity.com.client.imagination.ImaginedEntities;
 import ortero.survivalcreativity.com.client.imagination.SurroundingsWorld;
 import ortero.survivalcreativity.com.client.sandbox.Sandbox;
 import ortero.survivalcreativity.com.client.sandbox.SandboxServer;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.util.ProblemReporter;
 
 /**
  * Turns something that already stands in the player's world into a prefab.
@@ -73,8 +74,16 @@ public final class BuildPickSession implements Sandbox.Owner {
 	private static final int CORNERS = 2;
 	/** Ticks between checks that the player still has exactly their corner blocks. */
 	private static final int ITEM_CHECK_TICKS = 5;
-	/** How far the ghost reaches: corners of a large build can be set from a little way off. */
-	private static final double REACH = 16.0;
+	/** How far the ghost reaches for a block to set a corner against, like a creative player. */
+	private static final double REACH = 5.0;
+	/** Out of reach of any block, a corner goes into the air this far ahead of the eyes. */
+	private static final double AIR_DISTANCE = 3.0;
+	/**
+	 * Setting and taking away a corner block: no neighbour updates (water next to it mustn't flow),
+	 * a chest it stands in for doesn't spill, and the block put back sets nothing off.
+	 */
+	private static final int QUIET = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE
+		| Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS | Block.UPDATE_SKIP_ON_PLACE;
 
 	/** A corner block in the copy, and what it stands in for there. Server thread only. */
 	private record Corner(BlockPos pos, BlockState original, @Nullable CompoundTag blockEntity) {
@@ -133,16 +142,8 @@ public final class BuildPickSession implements Sandbox.Owner {
 		if (active || Sandbox.INSTANCE.isRunning() || player == null || !(client.level instanceof ClientLevel level)) {
 			return;
 		}
-		if (ImaginationManager.INSTANCE.isEditing()) {
-			player.sendOverlayMessage(Component.translatable("message.survivalcreativitymod.prefab_exit_imagination_first"));
+		if (!SessionStart.prepare(player)) {
 			return;
-		}
-		if (player.isDeadOrDying() || player.isSleeping()) {
-			player.sendOverlayMessage(Component.translatable("message.survivalcreativitymod.prefab_cannot_start"));
-			return;
-		}
-		if (PrefabPlacement.INSTANCE.isMoving()) {
-			PrefabPlacement.INSTANCE.stop();
 		}
 		SurroundingsWorld copy = SurroundingsWorld.copy(level, player, false);
 		reset();
@@ -264,8 +265,40 @@ public final class BuildPickSession implements Sandbox.Owner {
 	}
 
 	/**
-	 * Right click: a corner block in hand goes where a block would. Nothing else in the copy can
-	 * be used, so the click is always used up.
+	 * Where a right click would put the corner block in hand: in place of the block looked at, so a
+	 * corner can be set into the ground and the floor of a build comes along; with no block in
+	 * reach, in the air just ahead, so the top corners of a build can be set too. Null when no
+	 * corner block is in hand.
+	 */
+	public @Nullable BlockPos cornerTarget(Minecraft client) {
+		LocalPlayer player = client.player;
+		if (!isInCopy() || cornerOf(player.getMainHandItem()) < 0) {
+			return null;
+		}
+		BlockPos looked = lookedAt(player);
+		if (looked != null) {
+			return looked;
+		}
+		return BlockPos.containing(player.getEyePosition().add(player.getViewVector(1.0F).scale(AIR_DISTANCE)));
+	}
+
+	/**
+	 * The block in reach under the crosshair. Mobs, item frames and the like are looked past: none
+	 * of them can be used in the copy, and one standing on a build mustn't hide its blocks.
+	 */
+	private static @Nullable BlockPos lookedAt(LocalPlayer player) {
+		return player.pick(player.blockInteractionRange(), 1.0F, false) instanceof BlockHitResult hit
+			&& hit.getType() == HitResult.Type.BLOCK ? hit.getBlockPos().immutable() : null;
+	}
+
+	/** Whether a corner block can go at {@code target}, as {@link #cornerTarget} gives it. */
+	public boolean hasRoomFor(Minecraft client, BlockPos target) {
+		return !isCorner(target) && client.level.isInsideBuildHeight(target.getY()) && !client.player.getBoundingBox().intersects(new AABB(target));
+	}
+
+	/**
+	 * Right click: a corner block in hand goes where {@link #cornerTarget} shows. Nothing else in
+	 * the copy can be used, so the click is always used up.
 	 */
 	public boolean onUse(Minecraft client) {
 		if (!isInCopy()) {
@@ -274,16 +307,11 @@ public final class BuildPickSession implements Sandbox.Owner {
 		LocalPlayer player = client.player;
 		SandboxServer server = Sandbox.INSTANCE.server();
 		int index = cornerOf(player.getMainHandItem());
-		if (index < 0 || server == null
-			|| !(client.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) {
+		BlockPos target = cornerTarget(client);
+		if (index < 0 || server == null || target == null) {
 			return true;
 		}
-		BlockPos clicked = hit.getBlockPos();
-		BlockPos target = client.level.getBlockState(clicked).canBeReplaced() && !isCorner(clicked)
-			? clicked.immutable()
-			: clicked.relative(hit.getDirection());
-		if (!canHoldCorner(client.level.getBlockState(target)) || isCorner(target)
-			|| !client.level.isInsideBuildHeight(target.getY()) || player.getBoundingBox().intersects(new AABB(target))) {
+		if (!hasRoomFor(client, target)) {
 			player.sendOverlayMessage(Component.translatable("message.survivalcreativitymod.pick_no_room"));
 			return true;
 		}
@@ -298,8 +326,8 @@ public final class BuildPickSession implements Sandbox.Owner {
 			return false;
 		}
 		SandboxServer server = Sandbox.INSTANCE.server();
-		if (server != null && client.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
-			BlockPos pos = hit.getBlockPos().immutable();
+		BlockPos pos = lookedAt(client.player);
+		if (server != null && pos != null) {
 			for (int i = 0; i < CORNERS; i++) {
 				if (pos.equals(corner(i))) {
 					int index = i;
@@ -321,15 +349,10 @@ public final class BuildPickSession implements Sandbox.Owner {
 		return pos.equals(corner(0)) || pos.equals(corner(1));
 	}
 
-	/** Air, water, grass and the like: what a placed block would take the place of. */
-	private static boolean canHoldCorner(BlockState state) {
-		return state.canBeReplaced();
-	}
-
 	private void placeCorner(SandboxServer server, int index, BlockPos pos) {
 		ServerLevel level = server.overworld();
 		ServerPlayer ghost = server.owner();
-		if (!active || ghost == null || !canHoldCorner(level.getBlockState(pos)) || isCornerOnServer(pos)) {
+		if (!active || ghost == null || isCornerOnServer(pos)) {
 			return;
 		}
 		if (corners[index] != null) {
@@ -337,8 +360,7 @@ public final class BuildPickSession implements Sandbox.Owner {
 		}
 		BlockState original = level.getBlockState(pos);
 		corners[index] = new Corner(pos, original, BlockChange.saveBlockEntity(level.getBlockEntity(pos), level.registryAccess()));
-		// No neighbour updates: water next to it mustn't flow, and nothing else should notice.
-		level.setBlock(pos, MARKER, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+		level.setBlock(pos, MARKER, QUIET);
 		BlockSoundSet sounds = MARKER.getSounds(level);
 		sounds.placeSound().ifPresent(sound -> level.playSound(
 			null, pos, sound, SoundSource.BLOCKS, (sounds.volume() + 1.0F) / 2.0F, sounds.pitch() * 0.8F));
@@ -359,11 +381,11 @@ public final class BuildPickSession implements Sandbox.Owner {
 		}
 		corners[index] = null;
 		level.levelEvent(LevelEvent.PARTICLES_AND_SOUND_DESTROY_BLOCK, corner.pos(), Block.getId(MARKER));
-		level.setBlock(corner.pos(), corner.original(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+		level.setBlock(corner.pos(), corner.original(), QUIET);
 		if (corner.blockEntity() != null && level.getBlockEntity(corner.pos()) != null) {
 			level.getBlockEntity(corner.pos()).loadWithComponents(
-				net.minecraft.world.level.storage.TagValueInput.create(
-					net.minecraft.util.ProblemReporter.DISCARDING, level.registryAccess(), corner.blockEntity()));
+				TagValueInput.create(
+					ProblemReporter.DISCARDING, level.registryAccess(), corner.blockEntity()));
 		}
 		ServerPlayer ghost = server.owner();
 		if (giveBack && ghost != null) {

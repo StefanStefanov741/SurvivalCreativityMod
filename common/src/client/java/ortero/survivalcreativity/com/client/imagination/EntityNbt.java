@@ -15,6 +15,8 @@ import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.entity.LivingEntity;
 
 public final class EntityNbt {
 	private static final Logger LOGGER = SurvivalCreativityMod.LOGGER;
@@ -54,12 +56,12 @@ public final class EntityNbt {
 	 * {@code yBodyRot} — set the fields directly or holograms face the wrong way (often 180°).
 	 */
 	public static void freezeForHologram(Entity entity) {
-		entity.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+		entity.setDeltaMovement(Vec3.ZERO);
 		float yRot = entity.getYRot();
 		float xRot = entity.getXRot();
 		entity.yRotO = yRot;
 		entity.xRotO = xRot;
-		if (entity instanceof net.minecraft.world.entity.LivingEntity living) {
+		if (entity instanceof LivingEntity living) {
 			living.yBodyRot = yRot;
 			living.yBodyRotO = yRot;
 			living.yHeadRot = yRot;

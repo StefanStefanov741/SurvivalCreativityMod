@@ -185,6 +185,8 @@
 	"hud.survivalcreativitymod.pick_back": "Press %s to go back",
 	"hud.survivalcreativitymod.pick_note": "Put the two green blocks at opposite",
 	"hud.survivalcreativitymod.pick_note2": "corners of what you want to keep.",
+	"hud.survivalcreativitymod.pick_note_air": "A corner replaces the block you click;",
+	"hud.survivalcreativitymod.pick_note_air2": "away from blocks, it goes in the air.",
 	"hud.survivalcreativitymod.pick_note3": "The side you face when saving is its front.",
 	"hud.survivalcreativitymod.left_click": "Left Click",
 	"item.survivalcreativitymod.corner": "Corner Block %s",

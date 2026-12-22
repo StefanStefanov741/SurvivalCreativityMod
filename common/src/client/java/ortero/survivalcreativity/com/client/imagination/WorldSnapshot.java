@@ -17,7 +17,6 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
@@ -25,11 +24,10 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.client.multiplayer.ClientLevel;
 
-import ortero.survivalcreativity.com.SurvivalCreativityMod;
 
 /**
  * Snapshot of a cubic region so imagination can run as real creative,
@@ -162,7 +160,6 @@ public final class WorldSnapshot {
 		if (positions == null || positions.isEmpty()) {
 			return;
 		}
-		HolderLookup.Provider registries = level.registryAccess();
 		for (BlockPos pos : positions) {
 			BlockState original = blocks.get(pos.asLong());
 			if (original == null) {
@@ -170,18 +167,7 @@ public final class WorldSnapshot {
 			}
 			level.setBlock(pos, original, 3);
 			CompoundTag beTag = blockEntities.get(pos.asLong());
-			if (beTag != null) {
-				BlockEntity be = level.getBlockEntity(pos);
-				if (be != null) {
-					try {
-						var input = TagValueInput.create(ProblemReporter.DISCARDING, registries, beTag);
-						be.loadWithComponents(input);
-						be.setChanged();
-					} catch (Exception e) {
-						SurvivalCreativityMod.LOGGER.warn("Failed to restore block entity at {}", pos, e);
-					}
-				}
-			}
+			BlockEntityData.load(level, pos, beTag);
 		}
 	}
 
@@ -208,7 +194,6 @@ public final class WorldSnapshot {
 	 */
 	public void revertDifferences(Level level, @Nullable UUID playerId) {
 		Imagination diff = createDiff(level, "restore", UUID.randomUUID(), 0L);
-		HolderLookup.Provider registries = level.registryAccess();
 
 		if (!diff.changes().isEmpty()) {
 			for (Map.Entry<BlockPos, BlockChange> entry : diff.changes().entrySet()) {
@@ -223,18 +208,7 @@ public final class WorldSnapshot {
 				if (beTag == null) {
 					beTag = blockEntities.get(pos.asLong());
 				}
-				if (beTag != null) {
-					BlockEntity be = level.getBlockEntity(pos);
-					if (be != null) {
-						try {
-							var input = TagValueInput.create(ProblemReporter.DISCARDING, registries, beTag);
-							be.loadWithComponents(input);
-							be.setChanged();
-						} catch (Exception e) {
-							SurvivalCreativityMod.LOGGER.warn("Failed to restore block entity at {}", pos, e);
-						}
-					}
-				}
+				BlockEntityData.load(level, pos, beTag);
 			}
 		}
 
@@ -284,13 +258,12 @@ public final class WorldSnapshot {
 	 * Makes the client show the restored blocks right away. The server's own updates often leave
 	 * the local chunk mesh showing old blocks until the player interacts.
 	 */
-	public void refreshClient(net.minecraft.client.multiplayer.ClientLevel level, java.util.Set<BlockPos> dirtyBlocks) {
+	public void refreshClient(ClientLevel level, java.util.Set<BlockPos> dirtyBlocks) {
 		if (level == null) {
 			return;
 		}
 		level.handleBlockChangedAck(Integer.MAX_VALUE);
 
-		HolderLookup.Provider registries = level.registryAccess();
 		final int clientRestoreFlags = 19;
 		for (BlockPos pos : dirtyBlocks) {
 			BlockState original = blocks.get(pos.asLong());
@@ -307,17 +280,7 @@ public final class WorldSnapshot {
 			level.setBlocksDirty(pos, before, original);
 			CompoundTag beTag = blockEntities.get(pos.asLong());
 			if (beTag != null) {
-				BlockEntity be = level.getBlockEntity(pos);
-				if (be != null) {
-					try {
-						var input = net.minecraft.world.level.storage.TagValueInput.create(
-							net.minecraft.util.ProblemReporter.DISCARDING, registries, beTag);
-						be.loadWithComponents(input);
-						be.setChanged();
-					} catch (Exception e) {
-						SurvivalCreativityMod.LOGGER.warn("Failed to restore block entity at {}", pos, e);
-					}
-				}
+				BlockEntityData.load(level, pos, beTag);
 			} else if (level.getBlockEntity(pos) != null && original.getBlock() != before.getBlock()) {
 				level.removeBlockEntity(pos);
 			}
@@ -328,25 +291,12 @@ public final class WorldSnapshot {
 	 * Apply an existing imagination onto the live world (for edit-existing).
 	 */
 	public static void applyImagination(Level level, Imagination imagination) {
-		HolderLookup.Provider registries = level.registryAccess();
 		for (Map.Entry<BlockPos, BlockChange> entry : imagination.changes().entrySet()) {
 			BlockChange change = entry.getValue();
 			BlockPos pos = entry.getKey();
 			if (change.placement()) {
 				level.setBlock(pos, change.imaginedState(), 3);
-				if (change.imaginedBlockEntity() != null) {
-					BlockEntity be = level.getBlockEntity(pos);
-					if (be != null) {
-						try {
-							var input = net.minecraft.world.level.storage.TagValueInput.create(
-								net.minecraft.util.ProblemReporter.DISCARDING, registries, change.imaginedBlockEntity());
-							be.loadWithComponents(input);
-							be.setChanged();
-						} catch (Exception e) {
-							SurvivalCreativityMod.LOGGER.warn("Failed to apply imagined BE at {}", pos, e);
-						}
-					}
-				}
+				BlockEntityData.load(level, pos, change.imaginedBlockEntity());
 			} else {
 				level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
 			}

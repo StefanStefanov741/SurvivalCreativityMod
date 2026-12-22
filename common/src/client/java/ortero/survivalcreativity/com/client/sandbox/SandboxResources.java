@@ -49,6 +49,9 @@ import net.minecraft.world.level.storage.LevelDataAndDimensions;
 import net.minecraft.world.level.storage.PrimaryLevelData;
 
 import com.mojang.serialization.Lifecycle;
+import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.server.packs.PackResources;
+import net.minecraft.resources.Identifier;
 
 /**
  * Datapack contents (recipes, loot, commands, biomes, …) a private server runs on.
@@ -227,29 +230,29 @@ final class SandboxResources {
 		}
 
 		@Override
-		public java.util.Optional<net.minecraft.server.packs.resources.Resource> getResource(net.minecraft.resources.Identifier location) {
+		public java.util.Optional<Resource> getResource(Identifier location) {
 			return parent.getResource(location);
 		}
 
 		@Override
-		public java.util.List<net.minecraft.server.packs.resources.Resource> getResourceStack(net.minecraft.resources.Identifier location) {
+		public java.util.List<Resource> getResourceStack(Identifier location) {
 			return parent.getResourceStack(location);
 		}
 
 		@Override
-		public Map<net.minecraft.resources.Identifier, net.minecraft.server.packs.resources.Resource> listResources(
+		public Map<Identifier, Resource> listResources(
 			String directory, ResourceManager.Selector selector) {
 			return parent.listResources(directory, selector);
 		}
 
 		@Override
-		public Map<net.minecraft.resources.Identifier, java.util.List<net.minecraft.server.packs.resources.Resource>> listResourceStacks(
+		public Map<Identifier, java.util.List<Resource>> listResourceStacks(
 			String directory, ResourceManager.Selector selector) {
 			return parent.listResourceStacks(directory, selector);
 		}
 
 		@Override
-		public java.util.stream.Stream<net.minecraft.server.packs.PackResources> listPacks() {
+		public java.util.stream.Stream<PackResources> listPacks() {
 			return parent.listPacks();
 		}
 	}

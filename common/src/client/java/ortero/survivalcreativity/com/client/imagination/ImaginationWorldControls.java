@@ -37,6 +37,7 @@ import net.minecraft.world.level.saveddata.WeatherData;
 import net.minecraft.world.phys.AABB;
 
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
+import net.minecraft.world.clock.ServerClockManager;
 
 /**
  * Imagination-only world controls (time, weather, cleanup, fire).
@@ -457,7 +458,7 @@ public final class ImaginationWorldControls {
 		players.broadcastAll(new ClientboundGameEventPacket(ClientboundGameEventPacket.THUNDER_LEVEL_CHANGE, snapshot.thunderLevel()));
 	}
 
-	private static boolean isClockPaused(net.minecraft.world.clock.ServerClockManager manager, Holder<WorldClock> clock) {
+	private static boolean isClockPaused(ServerClockManager manager, Holder<WorldClock> clock) {
 		ClockState state = manager.packState().clocks().get(clock);
 		return state != null && state.paused();
 	}

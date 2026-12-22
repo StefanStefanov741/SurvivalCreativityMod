@@ -3,7 +3,6 @@ package ortero.survivalcreativity.com.client.imagination;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Optional;
 import java.util.UUID;
 
 import org.jetbrains.annotations.Nullable;
@@ -26,6 +25,10 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.Vec3;
 
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.Level;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.core.BlockPos;
 
 /**
  * Survival inventory + gamemode + enter-position checkpoint written when entering imagination.
@@ -129,7 +132,7 @@ public final class ImaginationRecovery {
 	 * Must run on the server thread for singleplayer.
 	 * @return true if a pending file was present and applied (or was empty/invalid after read attempt)
 	 */
-	public static boolean applyPendingWorldRevert(net.minecraft.world.level.Level level, Minecraft client) {
+	public static boolean applyPendingWorldRevert(Level level, Minecraft client) {
 		Path path = worldRevertFile(client);
 		if (!Files.isRegularFile(path)) {
 			return false;
@@ -137,33 +140,20 @@ public final class ImaginationRecovery {
 		try {
 			CompoundTag tag = NbtIo.readCompressed(path, NbtAccounter.unlimitedHeap());
 			Imagination diff = Imagination.load(tag, level);
-			HolderLookup.Provider registries = level.registryAccess();
 			for (var entry : diff.changes().entrySet()) {
-				net.minecraft.core.BlockPos pos = entry.getKey();
+				BlockPos pos = entry.getKey();
 				BlockChange change = entry.getValue();
 				var original = change.originalState();
 				if (original == null) {
-					original = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+					original = Blocks.AIR.defaultBlockState();
 				}
 				level.setBlock(pos, original, 3);
 				CompoundTag beTag = change.originalBlockEntity();
-				if (beTag != null) {
-					var be = level.getBlockEntity(pos);
-					if (be != null) {
-						try {
-							var input = net.minecraft.world.level.storage.TagValueInput.create(
-								net.minecraft.util.ProblemReporter.DISCARDING, registries, beTag);
-							be.loadWithComponents(input);
-							be.setChanged();
-						} catch (Exception e) {
-							SurvivalCreativityMod.LOGGER.warn("Failed to restore BE at {}", pos, e);
-						}
-					}
-				}
+				BlockEntityData.load(level, pos, beTag);
 			}
 			for (EntityChange change : diff.entityChanges().values()) {
 				if (change.placement()) {
-					if (level instanceof net.minecraft.server.level.ServerLevel serverLevel) {
+					if (level instanceof ServerLevel serverLevel) {
 						var entity = serverLevel.getEntityInAnyDimension(change.uuid());
 						if (entity != null && !(entity instanceof Player)) {
 							entity.discard();
@@ -171,7 +161,7 @@ public final class ImaginationRecovery {
 					}
 				} else {
 					Entity entity = EntityNbt.load(level, change.data());
-					if (entity != null && level instanceof net.minecraft.server.level.ServerLevel serverLevel) {
+					if (entity != null && level instanceof ServerLevel serverLevel) {
 						entity.setUUID(change.uuid());
 						serverLevel.addFreshEntity(entity);
 					}
@@ -262,19 +252,6 @@ public final class ImaginationRecovery {
 		} catch (Exception e) {
 			SurvivalCreativityMod.LOGGER.error("Failed to apply imagination recovery checkpoint", e);
 			return false;
-		}
-	}
-
-	public static Optional<GameType> peekGameType(Minecraft client) {
-		Path path = file(client);
-		if (!Files.isRegularFile(path)) {
-			return Optional.empty();
-		}
-		try {
-			CompoundTag root = NbtIo.readCompressed(path, NbtAccounter.unlimitedHeap());
-			return Optional.of(GameType.byName(root.getString("gameType").orElse("survival"), GameType.SURVIVAL));
-		} catch (Exception e) {
-			return Optional.empty();
 		}
 	}
 }

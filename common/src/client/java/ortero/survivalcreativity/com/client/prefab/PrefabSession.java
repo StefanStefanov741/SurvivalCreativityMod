@@ -32,7 +32,6 @@ import ortero.survivalcreativity.com.SurvivalCreativityMod;
 import ortero.survivalcreativity.com.client.ModKeys;
 import ortero.survivalcreativity.com.client.gui.PrefabConfirmScreen;
 import ortero.survivalcreativity.com.client.gui.SavePrefabScreen;
-import ortero.survivalcreativity.com.client.imagination.ImaginationManager;
 import ortero.survivalcreativity.com.client.sandbox.Sandbox;
 import ortero.survivalcreativity.com.client.sandbox.SandboxPlayerData;
 import ortero.survivalcreativity.com.client.sandbox.SandboxServer;
@@ -124,16 +123,8 @@ public final class PrefabSession implements Sandbox.Owner {
 		if (active || Sandbox.INSTANCE.isRunning() || player == null) {
 			return;
 		}
-		if (ImaginationManager.INSTANCE.isEditing()) {
-			player.sendOverlayMessage(Component.translatable("message.survivalcreativitymod.prefab_exit_imagination_first"));
+		if (!SessionStart.prepare(player)) {
 			return;
-		}
-		if (player.isDeadOrDying() || player.isSleeping()) {
-			player.sendOverlayMessage(Component.translatable("message.survivalcreativitymod.prefab_cannot_start"));
-			return;
-		}
-		if (PrefabPlacement.INSTANCE.isMoving()) {
-			PrefabPlacement.INSTANCE.stop();
 		}
 		PrefabSkyWorld world = new PrefabSkyWorld(source, SandboxPlayerData.of(player, false));
 		this.kind = kind;

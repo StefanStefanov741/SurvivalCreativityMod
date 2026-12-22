@@ -1,6 +1,5 @@
 package ortero.survivalcreativity.com.client.imagination;
 
-import java.util.Objects;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -43,18 +42,6 @@ public record BlockChange(
 
 	public static BlockChange remove(BlockState original, @Nullable CompoundTag originalBe) {
 		return new BlockChange(false, Blocks.AIR.defaultBlockState(), original, null, copyTag(originalBe));
-	}
-
-	public BlockChange withImagined(BlockState state, @Nullable CompoundTag be) {
-		return new BlockChange(placement, state, originalState, copyTag(be), originalBlockEntity);
-	}
-
-	public boolean matchesWorld(BlockState state, @Nullable CompoundTag be) {
-		return imaginedState.equals(state) && Objects.equals(imaginedBlockEntity, be);
-	}
-
-	public boolean equalsOriginal(BlockState state, @Nullable CompoundTag be) {
-		return originalState.equals(state) && Objects.equals(originalBlockEntity, be);
 	}
 
 	/** As written by older versions, see {@link ChangesNbt}. */

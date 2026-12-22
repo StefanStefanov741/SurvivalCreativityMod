@@ -20,24 +20,21 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.clock.WorldClocks;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.gamerules.GameRules;
-import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.Vec3;
 
-import ortero.survivalcreativity.com.SurvivalCreativityMod;
+import ortero.survivalcreativity.com.client.imagination.BlockEntityData;
 import ortero.survivalcreativity.com.client.imagination.BlockChange;
 import ortero.survivalcreativity.com.client.imagination.EntityNbt;
 import ortero.survivalcreativity.com.client.imagination.ImaginedEntities;
@@ -259,7 +256,6 @@ public final class PrefabSkyWorld implements SandboxWorld {
 
 	/** Pastes a saved prefab exactly as it was captured (no neighbour reshaping). */
 	private void applyPrefab(ServerLevel level, Prefab prefab) {
-		var registries = level.registryAccess();
 		BlockPos at = anchor.pos();
 		for (Map.Entry<BlockPos, Prefab.PrefabBlock> entry : prefab.blocks().entrySet()) {
 			BlockPos pos = at.offset(entry.getKey());
@@ -269,17 +265,7 @@ public final class PrefabSkyWorld implements SandboxWorld {
 			Prefab.PrefabBlock block = entry.getValue();
 			level.setBlock(pos, block.state(), Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
 			CompoundTag beTag = block.blockEntity();
-			if (beTag != null) {
-				BlockEntity be = level.getBlockEntity(pos);
-				if (be != null) {
-					try {
-						be.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, beTag));
-						be.setChanged();
-					} catch (Exception e) {
-						SurvivalCreativityMod.LOGGER.warn("Failed to load prefab block entity at {}", pos, e);
-					}
-				}
-			}
+			BlockEntityData.load(level, pos, beTag);
 		}
 		for (CompoundTag tag : prefab.entities()) {
 			Entity entity = EntityNbt.load(level, PrefabTransform.moveEntity(tag, at));

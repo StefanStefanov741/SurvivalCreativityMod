@@ -22,6 +22,7 @@ import net.minecraft.nbt.NbtUtils;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
 import ortero.survivalcreativity.com.client.imagination.ImaginedEntities;
 
@@ -175,25 +176,9 @@ public final class Prefab {
 
 	/** Width (X) × height (Y) × depth (Z) of the bounding box, or zeros when empty. */
 	public int[] size() {
-		Map<BlockPos, PrefabBlock> blocks = contents.blocks();
-		if (blocks.isEmpty()) {
-			return new int[] {0, 0, 0};
-		}
-		int minX = Integer.MAX_VALUE;
-		int minY = Integer.MAX_VALUE;
-		int minZ = Integer.MAX_VALUE;
-		int maxX = Integer.MIN_VALUE;
-		int maxY = Integer.MIN_VALUE;
-		int maxZ = Integer.MIN_VALUE;
-		for (BlockPos pos : blocks.keySet()) {
-			minX = Math.min(minX, pos.getX());
-			minY = Math.min(minY, pos.getY());
-			minZ = Math.min(minZ, pos.getZ());
-			maxX = Math.max(maxX, pos.getX());
-			maxY = Math.max(maxY, pos.getY());
-			maxZ = Math.max(maxZ, pos.getZ());
-		}
-		return new int[] {maxX - minX + 1, maxY - minY + 1, maxZ - minZ + 1};
+		return BoundingBox.encapsulatingPositions(contents.blocks().keySet())
+			.map(box -> new int[] {box.getXSpan(), box.getYSpan(), box.getZSpan()})
+			.orElseGet(() -> new int[] {0, 0, 0});
 	}
 
 	/**

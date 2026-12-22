@@ -78,6 +78,8 @@ public final class PrefabHud {
 		lines.add(new Line(keyLine("hud.survivalcreativitymod.pick_back", ModKeys.keyName(ModKeys.hidePreview, "U")), TEXT_COLOR, 0));
 		lines.add(new Line(Component.translatable("hud.survivalcreativitymod.pick_note"), NOTE_COLOR, 5));
 		lines.add(new Line(Component.translatable("hud.survivalcreativitymod.pick_note2"), NOTE_COLOR, 0));
+		lines.add(new Line(Component.translatable("hud.survivalcreativitymod.pick_note_air"), NOTE_COLOR, 0));
+		lines.add(new Line(Component.translatable("hud.survivalcreativitymod.pick_note_air2"), NOTE_COLOR, 0));
 		lines.add(new Line(Component.translatable("hud.survivalcreativitymod.pick_note3"), NOTE_COLOR, 0));
 		return lines;
 	}

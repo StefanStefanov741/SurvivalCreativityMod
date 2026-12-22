@@ -29,6 +29,8 @@ import net.minecraft.world.level.Level;
 import ortero.survivalcreativity.com.SurvivalCreativityMod;
 import ortero.survivalcreativity.com.client.PlatformHelper;
 import ortero.survivalcreativity.com.client.mixin.sandbox.MinecraftServerAccessor;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.resources.ResourceKey;
 
 /**
  * A complete, private singleplayer server running next to whatever the player is really
@@ -295,7 +297,7 @@ public final class SandboxServer extends IntegratedServer {
 		}
 
 		@Override
-		public void updateFocus(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension, net.minecraft.world.level.ChunkPos pos) {
+		public void updateFocus(ResourceKey<Level> dimension, ChunkPos pos) {
 		}
 	}
 }

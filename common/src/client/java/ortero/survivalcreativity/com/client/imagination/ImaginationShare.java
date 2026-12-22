@@ -43,7 +43,6 @@ import ortero.survivalcreativity.com.client.PlatformHelper;
 import ortero.survivalcreativity.com.client.gui.SaveImaginationScreen;
 import ortero.survivalcreativity.com.client.sandbox.Sandbox;
 import ortero.survivalcreativity.com.network.ShareImaginationC2SPayload;
-import ortero.survivalcreativity.com.network.ShareImaginationS2CPayload;
 
 /**
  * Share imaginations:
@@ -104,8 +103,6 @@ public final class ImaginationShare {
 		OUTBOX.clear();
 		outboxCooldown = 0;
 	}
-
-	public static void registerClient() { }
 
 	public static void handleLargeShareReceived(UUID shareId, String senderName, String imaginationName, CompoundTag data) {
 		Minecraft client = Minecraft.getInstance();

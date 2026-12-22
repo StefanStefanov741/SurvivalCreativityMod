@@ -3,7 +3,6 @@ package ortero.survivalcreativity.com.client.render;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Consumer;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -44,22 +43,19 @@ final class HologramIndex {
 		return index;
 	}
 
-	/** At least every change within {@code distance} of {@code centre}, as the hologram's positions count. */
-	void forEachNear(Vec3 centre, double distance, Consumer<Map.Entry<BlockPos, BlockChange>> action) {
-		int minX = SectionPos.blockToSectionCoord(centre.x - distance);
-		int minY = SectionPos.blockToSectionCoord(centre.y - distance);
-		int minZ = SectionPos.blockToSectionCoord(centre.z - distance);
-		int maxX = SectionPos.blockToSectionCoord(centre.x + distance);
-		int maxY = SectionPos.blockToSectionCoord(centre.y + distance);
-		int maxZ = SectionPos.blockToSectionCoord(centre.z + distance);
-		for (var section : sections.long2ObjectEntrySet()) {
-			long key = section.getLongKey();
-			int x = SectionPos.x(key);
-			int y = SectionPos.y(key);
-			int z = SectionPos.z(key);
-			if (x >= minX && x <= maxX && y >= minY && y <= maxY && z >= minZ && z <= maxZ) {
-				section.getValue().forEach(action);
-			}
-		}
+	/** The hologram's changes by section of its own positions ({@link SectionPos#asLong}). */
+	Long2ObjectMap<List<Map.Entry<BlockPos, BlockChange>>> sections() {
+		return sections;
+	}
+
+	/** From {@code point} to the nearest point of the section {@code key}, in the hologram's own positions. */
+	static double distanceToSection(long key, Vec3 point) {
+		double minX = SectionPos.sectionToBlockCoord(SectionPos.x(key));
+		double minY = SectionPos.sectionToBlockCoord(SectionPos.y(key));
+		double minZ = SectionPos.sectionToBlockCoord(SectionPos.z(key));
+		double dx = Math.max(0, Math.max(minX - point.x, point.x - (minX + 16)));
+		double dy = Math.max(0, Math.max(minY - point.y, point.y - (minY + 16)));
+		double dz = Math.max(0, Math.max(minZ - point.z, point.z - (minZ + 16)));
+		return Math.sqrt(dx * dx + dy * dy + dz * dz);
 	}
 }

@@ -38,6 +38,7 @@ import ortero.survivalcreativity.com.client.prefab.PrefabPlacement;
 import ortero.survivalcreativity.com.client.prefab.PrefabSession;
 import ortero.survivalcreativity.com.client.sandbox.Sandbox;
 import ortero.survivalcreativity.com.client.sandbox.SandboxServer;
+import net.minecraft.resources.ResourceKey;
 
 /**
  * Imagination sessions:
@@ -75,7 +76,7 @@ public final class ImaginationManager {
 	private WorldSnapshot quitGuardSnapshot;
 	private Set<BlockPos> quitGuardDirty = Set.of();
 	private UUID quitGuardPlayer;
-	private net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> quitGuardDimension;
+	private ResourceKey<Level> quitGuardDimension;
 	private boolean restoringWorld;
 	private GameType previousGameType = GameType.SURVIVAL;
 	private ItemStack[] inventorySnapshot = new ItemStack[0];

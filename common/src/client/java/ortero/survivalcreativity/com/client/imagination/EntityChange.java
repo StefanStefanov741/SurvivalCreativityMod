@@ -22,10 +22,6 @@ public record EntityChange(UUID uuid, boolean placement, CompoundTag data) {
 		return new EntityChange(uuid, false, data.copy());
 	}
 
-	public EntityChange withData(CompoundTag data) {
-		return new EntityChange(uuid, placement, data.copy());
-	}
-
 	public CompoundTag save() {
 		CompoundTag tag = new CompoundTag();
 		tag.putString("uuid", uuid.toString());

@@ -19,15 +19,9 @@ public final class KeyActions {
 	}
 
 	public static void toggleEdit(Minecraft client) {
-		if (BuildPickSession.INSTANCE.isActive()) {
-			BuildPickSession.INSTANCE.showBusyHint(client);
-			return;
+		if (!inPrivateWorld(client)) {
+			ImaginationManager.INSTANCE.toggleEdit(client);
 		}
-		if (PrefabSession.INSTANCE.isActive()) {
-			PrefabSession.INSTANCE.showBusyHint(client);
-			return;
-		}
-		ImaginationManager.INSTANCE.toggleEdit(client);
 	}
 
 	public static void save(Minecraft client) {
@@ -47,15 +41,22 @@ public final class KeyActions {
 	}
 
 	public static void openMenu(Minecraft client) {
+		if (!inPrivateWorld(client)) {
+			ImaginationManager.INSTANCE.openMenu(client);
+		}
+	}
+
+	/** In a private world imagination keys do nothing, but say how to get back. */
+	private static boolean inPrivateWorld(Minecraft client) {
 		if (BuildPickSession.INSTANCE.isActive()) {
 			BuildPickSession.INSTANCE.showBusyHint(client);
-			return;
+			return true;
 		}
 		if (PrefabSession.INSTANCE.isActive()) {
 			PrefabSession.INSTANCE.showBusyHint(client);
-			return;
+			return true;
 		}
-		ImaginationManager.INSTANCE.openMenu(client);
+		return false;
 	}
 
 	public static void hidePreview(Minecraft client) {

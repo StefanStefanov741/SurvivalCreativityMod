@@ -86,7 +86,6 @@ public final class PrefabThumbnails {
 	private static final float FILL = 0.94F;
 	private static final float PITCH = 30.0F;
 	private static final float YAW = 135.0F;
-	private static final int FULL_BRIGHT = 0xF000F0;
 	private static final int PICTURED_ENTITY_ID = Integer.MIN_VALUE;
 	private static final int WATER_RGB = 0xFF3F76E4;
 	/** The sides that face the viewer. */
@@ -386,7 +385,7 @@ public final class PrefabThumbnails {
 			PoseStack blockPose = new PoseStack();
 			blockPose.last().set(pose);
 			QuadInstance instance = new QuadInstance();
-			instance.setLightCoords(FULL_BRIGHT);
+			instance.setLightCoords(HologramStyle.FULL_BRIGHT);
 			instance.setOverlayCoords(OverlayTexture.NO_OVERLAY);
 			for (PlacedQuad quad : placed) {
 				blockPose.pushPose();
@@ -496,7 +495,7 @@ public final class PrefabThumbnails {
 			consumer.addVertex(pose, corners[i][0], corners[i][1], corners[i][2])
 				.setColor(color)
 				.setUv(sprite.getU(uvs[i][0]), sprite.getV(uvs[i][1]))
-				.setLight(FULL_BRIGHT)
+				.setLight(HologramStyle.FULL_BRIGHT)
 				.setNormal(pose, side.getStepX(), side.getStepY(), side.getStepZ());
 		}
 	}
