@@ -15,6 +15,7 @@ import net.minecraft.CrashReport;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.WorldStem;
 import net.minecraft.server.level.ServerLevel;
@@ -40,6 +41,7 @@ import net.minecraft.resources.ResourceKey;
  * <p>Nothing is ever kept: its folder is temporary and deleted afterwards. It runs its own
  * main loop instead of the vanilla one, because mod loaders announce "the server is
  * starting/stopping" from there, and mods would then mistake this server for the real one.
+ * The few mods that need to hear of it anyway are told by {@link OtherMods}.
  */
 public final class SandboxServer extends IntegratedServer {
 	private static final long MILLIS = 1_000_000L;
@@ -51,6 +53,7 @@ public final class SandboxServer extends IntegratedServer {
 	private volatile boolean closing;
 	private volatile boolean failed;
 	private volatile @Nullable Runnable rescue;
+	private volatile @Nullable Component turnedAway;
 
 	SandboxServer(
 		Thread thread,
@@ -73,6 +76,19 @@ public final class SandboxServer extends IntegratedServer {
 
 	public boolean hasFailed() {
 		return failed;
+	}
+
+	/** The server sent the player away while it was running, usually because another mod said so. */
+	public void onPlayerTurnedAway(Component reason) {
+		if (!closing && turnedAway == null) {
+			turnedAway = reason;
+			SurvivalCreativityMod.LOGGER.error("The private world \"{}\" sent the player away: {}", world.name(), reason.getString());
+		}
+	}
+
+	/** What the server said when it sent the player away, if it did. */
+	public @Nullable Component turnedAway() {
+		return turnedAway;
 	}
 
 	/** Something was built (or appeared) at {@code pos}; of interest if that is in a private world. */
@@ -145,6 +161,7 @@ public final class SandboxServer extends IntegratedServer {
 	protected void runServer() {
 		MinecraftServerAccessor self = (MinecraftServerAccessor) (MinecraftServer) this;
 		PlatformHelper.INSTANCE.onSandboxServerStarting(this);
+		OtherMods.serverStarting(this);
 		try {
 			if (!initServer()) {
 				throw new IllegalStateException("Failed to open the private world");

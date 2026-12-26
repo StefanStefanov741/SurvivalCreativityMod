@@ -218,6 +218,7 @@
 	"message.survivalcreativitymod.prefab_exit_imagination_first": "Leave imagination mode before building prefabs.",
 	"message.survivalcreativitymod.prefab_cannot_start": "You can't build prefabs right now.",
 	"message.survivalcreativitymod.prefab_start_failed": "Couldn't open the prefab sky world. See the log for details.",
+	"message.survivalcreativitymod.private_world_closed": "The private world closed with this message: %s",
 	"message.survivalcreativitymod.prefab_enter_new": "Welcome to the prefab sky world. Your real world is safe.",
 	"message.survivalcreativitymod.prefab_enter_new_remote": "Welcome to the prefab sky world. Keep an eye on your hearts: your body is still on the server.",
 	"message.survivalcreativitymod.prefab_enter_edit": "Editing prefab: %s",

@@ -49,6 +49,7 @@
 		"sandbox.ParticleEngineMixin",
 		"sandbox.RecipeManagerMixin",
 		"sandbox.RecipeToastMixin",
+		"sandbox.ServerKickMixin",
 		"sandbox.ReloadableServerResourcesMixin",
 		"sandbox.SoundManagerMixin",
 		"sandbox.ToastManagerMixin"

@@ -602,6 +602,7 @@ public final class Sandbox {
 		SandboxServer server = this.server;
 		boolean wasInside = foregroundSandbox;
 		boolean hadEntered = entered;
+		Component turnedAway = server != null ? server.turnedAway() : null;
 		try {
 			if (wasInside && hadEntered && owner != null && server != null) {
 				inSandbox(() -> {
@@ -621,6 +622,9 @@ public final class Sandbox {
 			} else if (client.gui.screen() instanceof PreparingWorldScreen && reason != EndReason.DISCONNECT) {
 				client.gui.setScreen(null);
 			}
+			if (reason != EndReason.DISCONNECT) {
+				OtherMods.backInRealWorld(client);
+			}
 		} finally {
 			if (server != null) {
 				server.halt(false);
@@ -636,6 +640,10 @@ public final class Sandbox {
 		}
 		if (owner != null) {
 			owner.onEnded(client, reason, hadEntered);
+		}
+		// Usually another mod turned the player away: say what it said, so that it can be found.
+		if (reason == EndReason.FAILED && turnedAway != null && client.player != null) {
+			client.player.sendSystemMessage(Component.translatable("message.survivalcreativitymod.private_world_closed", turnedAway));
 		}
 	}
 
